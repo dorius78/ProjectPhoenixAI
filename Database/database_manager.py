@@ -13,6 +13,13 @@ from Logs.logger import Logger
 
 class DatabaseManager:
 
+    TRADE_COLUMNS = (
+        "id", "symbol", "side", "entry", "exit", "stop_loss",
+        "initial_stop_loss", "take_profit", "size", "pnl", "status",
+        "reason", "open_time", "close_time", "duration", "result",
+        "risk_reward", "regime", "trade_id",
+    )
+
     def __init__(self, database_path="phoenix_ai.db"):
 
         self.database_path = database_path
@@ -75,6 +82,7 @@ class DatabaseManager:
 
         self.migrate_schema_v6()
         self.migrate_schema_v7()
+        self.migrate_schema_v8()
 
     # =====================================
     # DATABASE SCHEMA V6
@@ -141,77 +149,81 @@ class DatabaseManager:
         self.connection.commit()
 
     # =====================================
+    # DATABASE SCHEMA V8 - IDEMPOTENT TRADES
+    # =====================================
+
+    def migrate_schema_v8(self):
+        self.cursor.execute("PRAGMA table_info(trades)")
+        columns = {row[1] for row in self.cursor.fetchall()}
+
+        if "trade_id" not in columns:
+            self.cursor.execute("ALTER TABLE trades ADD COLUMN trade_id TEXT")
+
+        self.cursor.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_trade_id "
+            "ON trades(trade_id) WHERE trade_id IS NOT NULL"
+        )
+        self.connection.commit()
+
+    # =====================================
     # SALVA
     # =====================================
 
     def save_trade(self, trade):
-
-        self.cursor.execute(
-
-            """
-
-            INSERT INTO trades(
-
-                symbol,
-                side,
-                entry,
-                exit,
-                stop_loss,
-                initial_stop_loss,
-                take_profit,
-                size,
-                pnl,
-                status,
-                reason,
-                open_time,
-                close_time,
-                duration,
-                result,
-                risk_reward,
-                regime
-
-            )
-
-            VALUES(
-
-                ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-
-            )
-
-            """,
-
+        values = (
+            trade["symbol"],
+            trade["side"],
+            trade["entry"],
+            trade["exit"],
+            trade["stop_loss"],
+            trade.get("initial_stop_loss", trade["stop_loss"]),
+            trade["take_profit"],
+            trade.get("size", 0.0),
+            trade["pnl"],
+            trade["status"],
+            trade["reason"],
+            str(trade["open_time"]),
+            str(trade["close_time"]),
+            trade["duration"],
+            trade["result"],
+            trade["risk_reward"],
             (
-
-                trade["symbol"],
-                trade["side"],
-                trade["entry"],
-                trade["exit"],
-                trade["stop_loss"],
-                trade.get(
-                    "initial_stop_loss",
-                    trade["stop_loss"]
-                ),
-                trade["take_profit"],
-                trade.get("size", 0.0),
-                trade["pnl"],
-                trade["status"],
-                trade["reason"],
-                str(trade["open_time"]),
-                str(trade["close_time"]),
-                trade["duration"],
-                trade["result"],
-                trade["risk_reward"],
-                (
-                    trade.get("regime", {}).get("regime")
-                    if isinstance(trade.get("regime"), dict)
-                    else trade.get("regime")
-                )
-
-            )
-
+                trade.get("regime", {}).get("regime")
+                if isinstance(trade.get("regime"), dict)
+                else trade.get("regime")
+            ),
+            str(trade["trade_id"]) if trade.get("trade_id") is not None else None,
         )
 
+        try:
+            self.cursor.execute(
+                """
+                INSERT INTO trades(
+                    symbol, side, entry, exit, stop_loss, initial_stop_loss,
+                    take_profit, size, pnl, status, reason, open_time,
+                    close_time, duration, result, risk_reward, regime, trade_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                values,
+            )
+        except sqlite3.IntegrityError:
+            trade_id = trade.get("trade_id")
+            if trade_id is not None and self.has_trade(trade_id):
+                return False
+            raise
+
         self.connection.commit()
+        return self.cursor.rowcount == 1
+
+    def has_trade(self, trade_id):
+        if trade_id is None:
+            return False
+        self.cursor.execute(
+            "SELECT 1 FROM trades WHERE trade_id = ? LIMIT 1",
+            (str(trade_id),),
+        )
+        return self.cursor.fetchone() is not None
 
     # =====================================
     # ELENCO
@@ -221,7 +233,8 @@ class DatabaseManager:
 
         self.cursor.execute(
 
-            "SELECT * FROM trades ORDER BY id DESC"
+            "SELECT " + ", ".join(self.TRADE_COLUMNS)
+            + " FROM trades ORDER BY id DESC"
 
         )
 
