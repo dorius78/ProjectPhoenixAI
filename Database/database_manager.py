@@ -7,6 +7,8 @@ Versione 5.1
 """
 
 import sqlite3
+import math
+from datetime import datetime, timezone
 
 from Logs.logger import Logger
 
@@ -83,6 +85,216 @@ class DatabaseManager:
         self.migrate_schema_v6()
         self.migrate_schema_v7()
         self.migrate_schema_v8()
+        self.create_runtime_position_tables()
+
+    def create_runtime_position_tables(self):
+        """Persist read-only snapshots of Phoenix-owned MT5 positions."""
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS runtime_positions (
+                ticket INTEGER PRIMARY KEY,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                entry REAL NOT NULL,
+                stop_loss REAL,
+                take_profit REAL,
+                volume REAL NOT NULL,
+                current_price REAL NOT NULL,
+                profit REAL NOT NULL,
+                current_risk REAL,
+                base_currency TEXT,
+                base_exposure REAL,
+                quote_currency TEXT,
+                quote_exposure REAL,
+                account_currency TEXT,
+                account_exposure REAL,
+                magic INTEGER NOT NULL,
+                observed_at TEXT NOT NULL
+            )
+        """)
+        runtime_columns = {
+            row[1] for row in self.cursor.execute(
+                "PRAGMA table_info(runtime_positions)"
+            ).fetchall()
+        }
+        runtime_migrations = {
+            "current_risk": "REAL",
+            "base_currency": "TEXT",
+            "base_exposure": "REAL",
+            "quote_currency": "TEXT",
+            "quote_exposure": "REAL",
+            "account_currency": "TEXT",
+            "account_exposure": "REAL",
+        }
+        for column, definition in runtime_migrations.items():
+            if column not in runtime_columns:
+                self.cursor.execute(
+                    f"ALTER TABLE runtime_positions ADD COLUMN {column} {definition}"
+                )
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS runtime_position_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                status TEXT NOT NULL,
+                observed_at TEXT NOT NULL
+            )
+        """)
+        self.connection.commit()
+
+    @staticmethod
+    def _runtime_number(value, field, *, positive=False, allow_none=False):
+        if value is None and allow_none:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(f"{field} non valido.") from error
+        if not math.isfinite(number) or (positive and number <= 0):
+            raise ValueError(f"{field} non valido.")
+        return number
+
+    def save_mt5_position_snapshot(self, positions, status="fresh", observed_at=None):
+        """Atomically replace the snapshot after a successful broker read.
+
+        ``positions=None`` records an uncertain read without deleting the last
+        known positions. An empty sequence is a confirmed empty snapshot.
+        """
+        if status not in {"fresh", "uncertain"}:
+            raise ValueError("Stato snapshot non valido.")
+        if observed_at is None:
+            observed_at = datetime.now(timezone.utc).isoformat()
+        observed_at = str(observed_at)
+        if not observed_at:
+            raise ValueError("Timestamp snapshot non valido.")
+
+        normalized = None
+        if positions is not None:
+            if status != "fresh":
+                raise ValueError("Uno snapshot incerto non può sostituire le posizioni.")
+            normalized = []
+            seen_tickets = set()
+            for position in positions:
+                if not isinstance(position, dict):
+                    raise ValueError("Posizione runtime non valida.")
+                try:
+                    ticket = int(position.get("ticket") or 0)
+                    magic = int(position.get("magic") or 0)
+                except (TypeError, ValueError, OverflowError) as error:
+                    raise ValueError("Ticket o magic runtime non valido.") from error
+                symbol = str(position.get("symbol") or "").strip()
+                side = str(position.get("side") or "").upper()
+                if ticket <= 0 or ticket in seen_tickets or not symbol or side not in {"BUY", "SELL"}:
+                    raise ValueError("Identità posizione runtime non valida.")
+                seen_tickets.add(ticket)
+                stop_loss = self._runtime_number(
+                    position.get("stop_loss"), "stop_loss", allow_none=True
+                )
+                take_profit = self._runtime_number(
+                    position.get("take_profit"), "take_profit", allow_none=True
+                )
+                current_risk = self._runtime_number(
+                    position.get("current_risk"),
+                    "current_risk",
+                    allow_none=True,
+                )
+                if current_risk is not None and current_risk < 0:
+                    raise ValueError("current_risk non valido.")
+                base_currency = position.get("base_currency")
+                quote_currency = position.get("quote_currency")
+                base_exposure = self._runtime_number(
+                    position.get("base_exposure"), "base_exposure", allow_none=True
+                )
+                quote_exposure = self._runtime_number(
+                    position.get("quote_exposure"), "quote_exposure", allow_none=True
+                )
+                account_currency = position.get("account_currency")
+                account_exposure = self._runtime_number(
+                    position.get("account_exposure"),
+                    "account_exposure",
+                    allow_none=True,
+                )
+                exposure_fields = (
+                    base_currency, quote_currency, base_exposure, quote_exposure
+                )
+                if any(value is not None for value in exposure_fields):
+                    if any(value is None for value in exposure_fields):
+                        raise ValueError("Esposizione runtime incompleta.")
+                    base_currency = str(base_currency).strip().upper()
+                    quote_currency = str(quote_currency).strip().upper()
+                    if not base_currency or not quote_currency:
+                        raise ValueError("Valuta esposizione runtime non valida.")
+                if account_currency is not None or account_exposure is not None:
+                    if account_currency is None or account_exposure is None:
+                        raise ValueError("Esposizione valuta conto incompleta.")
+                    account_currency = str(account_currency).strip().upper()
+                    if not account_currency:
+                        raise ValueError("Esposizione valuta conto non valida.")
+                normalized.append((
+                    ticket,
+                    symbol,
+                    side,
+                    self._runtime_number(position.get("entry"), "entry", positive=True),
+                    stop_loss if stop_loss and stop_loss > 0 else None,
+                    take_profit if take_profit and take_profit > 0 else None,
+                    self._runtime_number(position.get("volume"), "volume", positive=True),
+                    self._runtime_number(position.get("current_price"), "current_price", positive=True),
+                    self._runtime_number(position.get("profit"), "profit"),
+                    current_risk,
+                    base_currency,
+                    base_exposure,
+                    quote_currency,
+                    quote_exposure,
+                    account_currency,
+                    account_exposure,
+                    magic,
+                    observed_at,
+                ))
+
+        with self.connection:
+            if normalized is not None:
+                self.cursor.execute("DELETE FROM runtime_positions")
+                self.cursor.executemany(
+                    """INSERT INTO runtime_positions (
+                        ticket, symbol, side, entry, stop_loss, take_profit,
+                        volume, current_price, profit, current_risk,
+                        base_currency, base_exposure, quote_currency, quote_exposure,
+                        account_currency, account_exposure, magic, observed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    normalized,
+                )
+            self.cursor.execute(
+                """INSERT INTO runtime_position_state (id, status, observed_at)
+                   VALUES (1, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                       status=excluded.status, observed_at=excluded.observed_at""",
+                (status, observed_at),
+            )
+        return True
+
+    def load_mt5_position_snapshot(self):
+        state = self.cursor.execute(
+            "SELECT status, observed_at FROM runtime_position_state WHERE id=1"
+        ).fetchone()
+        if state is None:
+            return None
+        positions = self.cursor.execute(
+            """SELECT ticket, symbol, side, entry, stop_loss, take_profit,
+                      volume, current_price, profit, current_risk,
+                      base_currency, base_exposure, quote_currency, quote_exposure,
+                      account_currency, account_exposure,
+                      magic, observed_at
+               FROM runtime_positions ORDER BY ticket"""
+        ).fetchall()
+        return {
+            "status": state[0],
+            "observed_at": state[1],
+            "positions": [dict(zip(
+                ("ticket", "symbol", "side", "entry", "stop_loss", "take_profit",
+                 "volume", "current_price", "profit", "current_risk",
+                 "base_currency", "base_exposure", "quote_currency", "quote_exposure",
+                 "account_currency", "account_exposure",
+                 "magic", "observed_at"),
+                row,
+            )) for row in positions],
+        }
 
     # =====================================
     # DATABASE SCHEMA V6

@@ -23,9 +23,13 @@ IMPORTANTE:
 """
 
 from datetime import datetime
+from dataclasses import dataclass
+import math
+from numbers import Integral, Real
+from typing import Optional
 
 from Logs.logger import Logger
-from Config.settings import MODE, MT5_DEMO_TRADING_ENABLED
+from Config.settings import MODE, MT5_DEMO_TRADING_ENABLED, SUPPORTED_MT5_SYMBOLS
 
 try:
 
@@ -36,6 +40,48 @@ try:
 except ImportError:
 
     MT5_DISPONIBILE = False
+
+
+def _finite_positive_number(value):
+    """Return a finite positive numeric value without coercing strings."""
+    if not isinstance(value, Real) or isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if math.isfinite(numeric) and numeric > 0 else None
+
+@dataclass(frozen=True)
+class PositionResolution:
+    """Internal result for resolving an executed deal to an open MT5 position."""
+
+    status: str
+    position_identifier: Optional[int] = None
+    position_ticket: Optional[int] = None
+    order_ticket: Optional[int] = None
+    deal_ticket: Optional[int] = None
+    reason: Optional[str] = None
+
+    @property
+    def resolved(self):
+        return self.status == "RESOLVED"
+
+
+def _positive_mt5_id(value):
+    """Accept only positive integral MT5 identifiers; do not coerce strings/floats."""
+    if not isinstance(value, Integral) or isinstance(value, bool):
+        return None
+    identifier = int(value)
+    return identifier if identifier > 0 else None
+
+
+def _nonnegative_mt5_id(value):
+    """Accept integral MT5 fields such as magic, for which zero is valid."""
+    if not isinstance(value, Integral) or isinstance(value, bool):
+        return None
+    identifier = int(value)
+    return identifier if identifier >= 0 else None
 
 
 class MT5Broker:
@@ -175,17 +221,26 @@ class MT5Broker:
     # =====================================
 
     def _mt5_symbol(self, symbol):
+        """Resolve an explicitly configured alias within the approved universe."""
+        if not isinstance(symbol, str) or not symbol.strip():
+            return None
 
-        # La ricerca ignora maiuscole/minuscole: "btc-usd",
-        # "BTC-USD" e "Btc-Usd" devono risolversi allo stesso
-        # simbolo del broker.
-        for key, value in self.symbol_map.items():
+        requested = symbol.strip().upper()
+        allowed = {item.upper() for item in SUPPORTED_MT5_SYMBOLS}
+        mapping = getattr(self, "symbol_map", None)
+        if not isinstance(mapping, dict):
+            mapping = {}
 
-            if key.upper() == symbol.upper():
+        for key, value in mapping.items():
+            if isinstance(key, str) and key.strip().upper() == requested:
+                if not isinstance(value, str) or not value.strip():
+                    return None
+                resolved = value.strip()
+                return resolved if resolved.upper() in allowed else None
 
-                return value
-
-        return symbol
+        # Canonical broker symbols are accepted because the 1.0 profile was
+        # observed under these exact names. No arbitrary pass-through fallback.
+        return requested if requested in allowed else None
 
     def _to_volume(self, mt5_symbol, size):
 
@@ -320,18 +375,24 @@ class MT5Broker:
         """
 
         if not self.connected:
-            return []
+            return None
 
-        positions = mt5.positions_get()
+        mt5_symbol = None
+        if symbol is not None:
+            mt5_symbol = self._mt5_symbol(symbol)
+            if mt5_symbol is None:
+                return None
 
-        if not positions:
-            return []
+        try:
+            positions = mt5.positions_get()
+        except Exception as error:
+            Logger.warning(f"Lettura posizioni MT5 fallita: {error}")
+            return None
 
-        mt5_symbol = (
-            self._mt5_symbol(symbol)
-            if symbol
-            else None
-        )
+        # MT5 returns None on read failure and an empty sequence when
+        # the account has no open positions. Keep those states distinct.
+        if positions is None:
+            return None
 
         result = []
 
@@ -358,53 +419,184 @@ class MT5Broker:
 
         return result
 
-    def _resolve_position_ticket(self, deal_ticket, symbol):
-        """Resolve a position ticket from the executed deal; never use order ticket as fallback."""
-        try:
-            deal_ticket = int(deal_ticket or 0)
-        except (TypeError, ValueError, OverflowError):
-            return 0
-        if deal_ticket <= 0:
-            return 0
+    def _resolve_position_ticket(self, order_ticket, deal_ticket, symbol):
+        """Resolve a live position using the documented order/deal/identifier chain.
+
+        ``history_deals_get(ticket=...)`` filters by order ticket. The returned
+        deal is therefore selected by its own deal ticket, then linked to an
+        open position only through the exact ``position.identifier`` value.
+        """
+        valid_order_ticket = _positive_mt5_id(order_ticket)
+        valid_deal_ticket = _positive_mt5_id(deal_ticket)
+        if valid_order_ticket is None:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=None, deal_ticket=valid_deal_ticket,
+                reason="INVALID_OR_MISSING_ORDER_TICKET",
+            )
+        if valid_deal_ticket is None:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                reason="INVALID_OR_MISSING_DEAL_TICKET",
+            )
+        if not isinstance(symbol, str) or not symbol.strip():
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="INVALID_SYMBOL",
+            )
+
+        expected_magic = _nonnegative_mt5_id(getattr(self, "magic", None))
+        if expected_magic is None:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="INVALID_EXPECTED_MAGIC",
+            )
+
         history_get = getattr(mt5, "history_deals_get", None)
         positions_get = getattr(mt5, "positions_get", None)
         if not callable(history_get) or not callable(positions_get):
-            return 0
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="MT5_HISTORY_API_UNAVAILABLE",
+            )
+
         try:
-            deals = history_get(ticket=deal_ticket)
+            # Per MetaTrader5 Python API, ticket= is an ORDER ticket filter,
+            # not a deal ticket filter.
+            deals = history_get(ticket=valid_order_ticket)
+        except Exception as error:
+            Logger.warning(f"Lettura history deal MT5 fallita: {error}")
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="HISTORY_LOOKUP_FAILED",
+            )
+        if deals is None:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="HISTORY_UNAVAILABLE",
+            )
+        if not isinstance(deals, (tuple, list)):
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="INVALID_HISTORY_RESPONSE",
+            )
+        if not deals:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="HISTORY_EMPTY",
+            )
+
+        target_deals = []
+        for deal in deals:
+            row_order = _positive_mt5_id(getattr(deal, "order", None))
+            row_deal = _positive_mt5_id(getattr(deal, "ticket", None))
+            if row_order is None or row_deal is None:
+                return PositionResolution(
+                    "AMBIGUOUS", order_ticket=valid_order_ticket,
+                    deal_ticket=valid_deal_ticket, reason="MALFORMED_HISTORY_DEAL",
+                )
+            if row_order != valid_order_ticket:
+                return PositionResolution(
+                    "AMBIGUOUS", order_ticket=valid_order_ticket,
+                    deal_ticket=valid_deal_ticket, reason="HISTORY_ORDER_MISMATCH",
+                )
+            if row_deal == valid_deal_ticket:
+                target_deals.append(deal)
+
+        if not target_deals:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="DEAL_NOT_FOUND_FOR_ORDER",
+            )
+        if len(target_deals) != 1:
+            return PositionResolution(
+                "AMBIGUOUS", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="DUPLICATE_DEAL_TICKET",
+            )
+
+        deal = target_deals[0]
+        deal_magic = _nonnegative_mt5_id(getattr(deal, "magic", None))
+        deal_symbol = getattr(deal, "symbol", None)
+        position_identifier = _positive_mt5_id(
+            getattr(deal, "position_id", None)
+        )
+        if deal_magic != expected_magic or deal_symbol != symbol:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="DEAL_IDENTITY_MISMATCH",
+            )
+        if position_identifier is None:
+            return PositionResolution(
+                "UNRESOLVED", order_ticket=valid_order_ticket,
+                deal_ticket=valid_deal_ticket, reason="MISSING_POSITION_IDENTIFIER",
+            )
+
+        try:
             positions = positions_get()
         except Exception as error:
-            Logger.warning(f"Verifica ticket posizione MT5 fallita: {error}")
-            return 0
-        for deal in deals or ():
-            try:
-                if int(getattr(deal, "ticket", 0) or 0) != deal_ticket:
-                    continue
-                if int(getattr(deal, "magic", 0) or 0) != int(self.magic):
-                    continue
-                if str(getattr(deal, "symbol", "")) != str(symbol):
-                    continue
-                position_id = int(getattr(deal, "position_id", 0) or 0)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if position_id <= 0:
-                continue
-            matches = []
-            for pos in positions or ():
-                try:
-                    if int(getattr(pos, "magic", 0) or 0) != int(self.magic):
-                        continue
-                    if str(getattr(pos, "symbol", "")) != str(symbol):
-                        continue
-                    ticket = int(getattr(pos, "ticket", 0) or 0)
-                    identifier = int(getattr(pos, "identifier", 0) or 0)
-                    if ticket > 0 and (ticket == position_id or identifier == position_id):
-                        matches.append(ticket)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-            matches = sorted(set(matches))
-            return matches[0] if len(matches) == 1 else 0
-        return 0
+            Logger.warning(f"Lettura posizioni MT5 fallita: {error}")
+            return PositionResolution(
+                "UNRESOLVED", position_identifier=position_identifier,
+                order_ticket=valid_order_ticket, deal_ticket=valid_deal_ticket,
+                reason="POSITIONS_LOOKUP_FAILED",
+            )
+        if positions is None:
+            return PositionResolution(
+                "UNRESOLVED", position_identifier=position_identifier,
+                order_ticket=valid_order_ticket, deal_ticket=valid_deal_ticket,
+                reason="POSITIONS_UNAVAILABLE",
+            )
+        if not isinstance(positions, (tuple, list)):
+            return PositionResolution(
+                "UNRESOLVED", position_identifier=position_identifier,
+                order_ticket=valid_order_ticket, deal_ticket=valid_deal_ticket,
+                reason="INVALID_POSITIONS_RESPONSE",
+            )
+
+        identifier_matches = []
+        for position in positions:
+            identifier = _positive_mt5_id(getattr(position, "identifier", None))
+            ticket = _positive_mt5_id(getattr(position, "ticket", None))
+            position_magic = _nonnegative_mt5_id(
+                getattr(position, "magic", None)
+            )
+            position_symbol = getattr(position, "symbol", None)
+            if (identifier is None or ticket is None or position_magic is None
+                    or not isinstance(position_symbol, str)
+                    or not position_symbol.strip()):
+                return PositionResolution(
+                    "AMBIGUOUS", position_identifier=position_identifier,
+                    order_ticket=valid_order_ticket, deal_ticket=valid_deal_ticket,
+                    reason="MALFORMED_POSITION_RECORD",
+                )
+            if identifier == position_identifier:
+                if position_magic != expected_magic or position_symbol != symbol:
+                    return PositionResolution(
+                        "AMBIGUOUS", position_identifier=position_identifier,
+                        order_ticket=valid_order_ticket,
+                        deal_ticket=valid_deal_ticket,
+                        reason="POSITION_IDENTITY_MISMATCH",
+                    )
+                identifier_matches.append((identifier, ticket))
+
+        if not identifier_matches:
+            return PositionResolution(
+                "UNRESOLVED", position_identifier=position_identifier,
+                order_ticket=valid_order_ticket, deal_ticket=valid_deal_ticket,
+                reason="OPEN_POSITION_NOT_FOUND",
+            )
+        if len(identifier_matches) != 1:
+            return PositionResolution(
+                "AMBIGUOUS", position_identifier=position_identifier,
+                order_ticket=valid_order_ticket, deal_ticket=valid_deal_ticket,
+                reason="DUPLICATE_POSITION_IDENTIFIER",
+            )
+
+        _, position_ticket = identifier_matches[0]
+        return PositionResolution(
+            "RESOLVED", position_identifier=position_identifier,
+            position_ticket=position_ticket, order_ticket=valid_order_ticket,
+            deal_ticket=valid_deal_ticket,
+        )
 
     # =====================================
     # APERTURA ORDINE
@@ -414,13 +606,15 @@ class MT5Broker:
 
         # =================================================
         # PHOENIX HARD SAFETY GATE
-        # DEMO = MAI ORDER_SEND
+        # Only an explicit DEMO mode and enabled DEMO gate can proceed.
+        # LIVE and unknown modes are always rejected.
         # =================================================
 
-        if str(MODE).upper() == "DEMO":
+        if (str(MODE).upper() != "DEMO"
+                or MT5_DEMO_TRADING_ENABLED is not True):
             Logger.warning(
-                "PHOENIX SAFETY GATE: DEMO attivo. "
-                "Ordine MT5 BLOCCATO."
+                "PHOENIX SAFETY GATE: MODE DEMO e abilitazione esplicita "
+                "MT5 DEMO richiesti. Ordine MT5 BLOCCATO."
             )
 
             return {
@@ -428,7 +622,7 @@ class MT5Broker:
                 "executed": False,
                 "dry_run": True,
                 "reason": "PHOENIX DEMO SAFETY GATE",
-                "message": "Ordine bloccato: MODE=DEMO"
+                "message": "Ordine bloccato: MODE/gate MT5 DEMO non autorizzati"
             }
 
         # E76 SAFETY:
@@ -452,7 +646,13 @@ class MT5Broker:
 
             return {"success": False, "reason": "MT5 non connesso"}
 
-        symbol = self._mt5_symbol(trade["symbol"])
+        symbol = self._mt5_symbol(trade.get("symbol"))
+        if symbol is None:
+            return {
+                "success": False,
+                "executed": False,
+                "reason": "Simbolo non supportato dal profilo MT5 1.0",
+            }
 
         volume = self._to_volume(symbol, trade.get("size", 1.0))
 
@@ -664,11 +864,14 @@ class MT5Broker:
 
         order_ticket = int(getattr(result, "order", 0) or 0)
         deal_ticket = int(getattr(result, "deal", 0) or 0)
-        position_ticket = self._resolve_position_ticket(deal_ticket, symbol)
+        resolution = self._resolve_position_ticket(
+            order_ticket, deal_ticket, symbol
+        )
+        position_ticket = resolution.position_ticket or 0
         if position_ticket <= 0:
             Logger.warning(
-                "Ordine eseguito, ma ticket posizione non verificato; "
-                "il ticket ordine non verr?? usato come sostituto."
+                "Ordine eseguito, ma posizione MT5 non risolta "
+                f"({resolution.reason}); nessun ticket sostitutivo verr?? usato."
             )
         return {
             "success": True,

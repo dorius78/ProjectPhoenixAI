@@ -44,6 +44,9 @@ CURRENCIES = [
     "XAUUSD"
 ]
 
+# Explicit MT5 execution universe approved for Phoenix 1.0.
+SUPPORTED_MT5_SYMBOLS = ("EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD")
+
 # ======================================
 # INDICATORI
 # ======================================
@@ -114,6 +117,10 @@ MAX_DAILY_LOSS_PERCENT = 3.0
 # Trading si ferma da solo (protezione contro condizioni di
 # mercato anomale o un bug non ancora scoperto).
 MAX_CONSECUTIVE_LOSSES = 4
+
+# Strategy promotion remains disabled until the project owner approves
+# thresholds and an out-of-sample/walk-forward evaluation protocol.
+STRATEGY_VALIDATION_POLICY = None
 
 # ======================================
 # CAPITALE / BACKTEST

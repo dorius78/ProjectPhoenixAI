@@ -3,6 +3,7 @@
 import pytest
 
 from Execution import mt5_broker as broker_module
+from Core.live_trading_engine import LiveTradingEngine
 
 
 class FakeMT5:
@@ -16,8 +17,12 @@ class FakeMT5:
     def __init__(self, positions):
         self.positions = positions
         self.sent_requests = []
+        self.read_error = False
+        self.read_error_after_send = False
 
     def positions_get(self, symbol=None):
+        if self.read_error or (self.read_error_after_send and self.sent_requests):
+            return None
         return tuple(
             p for p in self.positions
             if symbol is None or p.symbol == symbol
@@ -143,3 +148,124 @@ def test_execute_is_blocked_in_demo_mode(monkeypatch):
     assert result["dry_run"] is True
     assert "DEMO SAFETY GATE" in result["reason"]
     assert fake.sent_requests == []
+
+
+def make_sync_engine(local_position, observed_positions):
+    class PositionController:
+        def __init__(self):
+            self.position = local_position
+            self.reset_called = False
+
+        def has_position(self):
+            return self.position is not None
+
+        def get_position(self):
+            return self.position
+
+        def reset(self):
+            self.reset_called = True
+
+    class Bridge:
+        def get_phoenix_positions(self):
+            return observed_positions
+
+    class Database:
+        def __init__(self):
+            self.snapshots = []
+
+        def save_mt5_position_snapshot(self, positions, **kwargs):
+            self.snapshots.append((positions, kwargs))
+            return True
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine.position_controller = PositionController()
+    engine.execution = SimpleNamespace(mt5=Bridge())
+    engine.database = Database()
+    engine.portfolio = SimpleNamespace(balance=10000.0)
+    engine.guard = SimpleNamespace(balance=10000.0)
+    return engine
+
+
+@pytest.mark.parametrize("positions", [None, []])
+def test_sync_does_not_confirm_missing_position_without_proof(positions):
+    class PositionController:
+        reset_called = False
+
+        def has_position(self):
+            return True
+
+        def get_position(self):
+            return {"mt5_ticket": 222, "symbol": "BTC-USD"}
+
+        def reset(self):
+            self.reset_called = True
+
+    class Bridge:
+        def get_phoenix_positions(self):
+            return positions
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine.position_controller = PositionController()
+    engine.execution = SimpleNamespace(mt5=Bridge())
+
+    assert engine._sync_mt5_position() is None
+    assert engine.position_controller.reset_called is False
+
+
+def test_sync_matching_local_and_mt5_ticket_preserves_position():
+    engine = make_sync_engine(
+        {"mt5_ticket": 222, "symbol": "BTC-USD"},
+        [make_position(222, 260813)],
+    )
+    engine.database = None
+
+    assert engine._sync_mt5_position() is False
+    assert engine.position_controller.get_position()["mt5_ticket"] == 222
+
+
+@pytest.mark.parametrize("local_ticket,observed_ticket", [
+    (222, 333),
+    (None, 222),
+    (0, 222),
+    (222.5, 222),
+    (222, None),
+])
+def test_sync_ticket_conflict_fails_closed_without_state_or_db_changes(
+    local_ticket, observed_ticket
+):
+    local_position = {"mt5_ticket": local_ticket, "symbol": "BTC-USD"}
+    observed = SimpleNamespace(
+        ticket=observed_ticket,
+        magic=260813,
+        symbol="BTCUSD",
+    )
+    engine = make_sync_engine(local_position, [observed])
+
+    assert engine._sync_mt5_position() is None
+    assert engine.position_controller.get_position() is local_position
+    assert engine.position_controller.reset_called is False
+    assert engine.database.snapshots == []
+    assert engine.portfolio.balance == 10000.0
+    assert engine.guard.balance == 10000.0
+
+
+def test_sync_multiple_positions_is_ambiguous_without_local_state_or_db_changes():
+    local_position = {"mt5_ticket": 222, "symbol": "BTC-USD"}
+    engine = make_sync_engine(
+        local_position,
+        [make_position(222, 260813), make_position(333, 260813)],
+    )
+
+    assert engine._sync_mt5_position() is None
+    assert engine.position_controller.get_position() is local_position
+    assert engine.position_controller.reset_called is False
+    assert engine.database.snapshots == []
+    assert engine.portfolio.balance == 10000.0
+    assert engine.guard.balance == 10000.0
+
+
+def test_get_phoenix_positions_distinguishes_read_failure(monkeypatch):
+    broker, fake = make_broker(monkeypatch, [])
+    fake.read_error = True
+
+    assert broker.get_phoenix_positions() is None

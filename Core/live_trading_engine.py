@@ -54,6 +54,8 @@ Trading Guard
 """
 
 import time
+from datetime import datetime, timezone
+from numbers import Integral
 
 from Logs.logger import Logger
 from Core.trading_guard import TradingGuard
@@ -92,6 +94,85 @@ class LiveTradingEngine:
     # SINCRONIZZAZIONE POSIZIONE MT5
     # =====================================
 
+    def _persist_mt5_snapshot(self, positions, status="fresh"):
+        persist = getattr(
+            getattr(self, "database", None),
+            "save_mt5_position_snapshot",
+            None,
+        )
+        if not callable(persist):
+            return True
+
+        if positions is None:
+            normalized = None
+        else:
+            normalized = []
+            bridge = getattr(getattr(self, "execution", None), "mt5", None)
+            if bridge is None:
+                bridge = getattr(self, "execution", None)
+            risk_estimator = getattr(bridge, "get_position_risk", None)
+            exposure_estimator = getattr(bridge, "get_position_exposure", None)
+            for position in positions:
+                try:
+                    position_type = int(getattr(position, "type"))
+                    side = {0: "BUY", 1: "SELL"}.get(position_type)
+                    try:
+                        current_risk = (
+                            risk_estimator(position)
+                            if callable(risk_estimator)
+                            else None
+                        )
+                    except Exception:
+                        current_risk = None
+                    try:
+                        exposure = (
+                            exposure_estimator(position)
+                            if callable(exposure_estimator)
+                            else None
+                        )
+                    except Exception:
+                        exposure = None
+                    snapshot_position = {
+                        "ticket": getattr(position, "ticket"),
+                        "symbol": getattr(position, "symbol"),
+                        "side": side,
+                        "entry": getattr(position, "price_open"),
+                        "stop_loss": getattr(position, "sl", None),
+                        "take_profit": getattr(position, "tp", None),
+                        "volume": getattr(position, "volume"),
+                        "current_price": getattr(position, "price_current"),
+                        "profit": getattr(position, "profit"),
+                        "current_risk": current_risk,
+                        "magic": getattr(position, "magic"),
+                    }
+                    if isinstance(exposure, dict):
+                        snapshot_position.update(exposure)
+                    normalized.append(snapshot_position)
+                except (AttributeError, TypeError, ValueError, OverflowError) as error:
+                    Logger.warning(
+                        f"Snapshot MT5 non persistito: posizione incompleta ({error})."
+                    )
+                    return False
+
+        try:
+            return persist(
+                normalized,
+                status=status,
+                observed_at=datetime.now(timezone.utc).isoformat(),
+            ) is True
+        except Exception as error:
+            Logger.error(f"Snapshot MT5 non persistito: {error}")
+            return False
+
+    def _pending_close_state(self):
+        getter = getattr(self.position_controller, "get_position", None)
+        position = getter() if callable(getter) else None
+        if not isinstance(position, dict):
+            return None
+        if position.get("status") != "CLOSE_PENDING":
+            return None
+        return position.get("close_state") or "CLOSE_STATE_MISSING"
+
     def _sync_mt5_position(self):
 
         # =================================
@@ -101,23 +182,21 @@ class LiveTradingEngine:
         # In questo caso controlliamo anche
         # se la posizione MT5 è ancora presente.
         #
-        # Se MT5 l'ha chiusa esternamente,
-        # Phoenix deve registrare la chiusura
-        # senza inviare un nuovo order_send().
+        # Se la lettura MT5 è incerta o il ticket
+        # non è presente, non dichiarare la chiusura
+        # senza conferma indipendente.
         #
 
         phoenix_has_position = (
             self.position_controller.has_position()
         )
 
-        bridge = getattr(
-            self.execution,
-            "mt5",
-            None
-        )
+        bridge = getattr(self.execution, "mt5", None)
+        if bridge is None:
+            bridge = self.execution
 
         if bridge is None:
-            return False
+            return None if phoenix_has_position else False
 
         get_positions = getattr(
             bridge,
@@ -126,103 +205,102 @@ class LiveTradingEngine:
         )
 
         if not callable(get_positions):
-            return False
+            return None if phoenix_has_position else False
 
         try:
             positions = get_positions()
 
         except Exception as error:
 
+            self._persist_mt5_snapshot(None, status="uncertain")
+
             Logger.warning(
                 "Sincronizzazione MT5 fallita: "
                 f"{error}"
             )
 
-            return False
+            return None
+
+        try:
+            multiple_positions = len(positions) > 1
+        except (TypeError, OverflowError):
+            self._persist_mt5_snapshot(None, status="uncertain")
+            Logger.warning(
+                "Sincronizzazione MT5 incerta: elenco posizioni non valido."
+            )
+            return None
+        if multiple_positions:
+            if not phoenix_has_position:
+                self._persist_mt5_snapshot(positions, status="uncertain")
+            Logger.error(
+                "Più posizioni Phoenix presenti; il motore single-position "
+                "non le gestisce. Nessuna posizione locale viene sostituita; "
+                "nuovi ingressi sospesi."
+            )
+            return None
+
+        if positions is None:
+            self._persist_mt5_snapshot(None, status="uncertain")
+            Logger.warning("Sincronizzazione MT5 incerta: posizioni non disponibili.")
+            return None
+
+        if not isinstance(positions, (list, tuple)):
+            self._persist_mt5_snapshot(None, status="uncertain")
+            Logger.warning("Sincronizzazione MT5 incerta: formato posizioni non valido.")
+            return None
 
         # =================================
         # POSIZIONE MT5 SCOMPARSA
         # =================================
 
-        if (
-            phoenix_has_position
-            and not positions
-        ):
-
-            position = (
-                self.position_controller.get_position()
+        if phoenix_has_position and not positions:
+            self._persist_mt5_snapshot(None, status="uncertain")
+            # An empty snapshot alone cannot prove an external close.
+            # Keep local state intact and stop this cycle fail-closed.
+            Logger.warning(
+                "MT5 non mostra la posizione Phoenix; chiusura non confermata. "
+                "Mantengo lo stato locale e sospendo il ciclo."
             )
+            return None
 
-            if position is None:
-                return False
-
-            from datetime import datetime
-
-            closed = position.copy()
-
-            closed["status"] = "CLOSED"
-
-            closed["close_reason"] = (
-                "MT5 EXTERNAL CLOSE"
+        if phoenix_has_position:
+            local_position = self.position_controller.get_position()
+            local_ticket = (
+                local_position.get("mt5_ticket")
+                if isinstance(local_position, dict)
+                else None
             )
-
-            closed["close_time"] = datetime.now()
-
-            closed["current_price"] = float(
-                position.get(
-                    "current_price",
-                    position.get(
-                        "entry",
-                        0.0
-                    )
+            observed_ticket = getattr(positions[0], "ticket", None)
+            valid_local_ticket = (
+                isinstance(local_ticket, Integral)
+                and not isinstance(local_ticket, bool)
+                and local_ticket > 0
+            )
+            valid_observed_ticket = (
+                isinstance(observed_ticket, Integral)
+                and not isinstance(observed_ticket, bool)
+                and observed_ticket > 0
+            )
+            if not valid_local_ticket or not valid_observed_ticket:
+                Logger.error(
+                    "Conflitto sincronizzazione MT5: ticket locale o osservato "
+                    "mancante/non valido; ciclo sospeso senza aggiornamenti."
                 )
-            )
-
-            closed["current_profit"] = float(
-                position.get(
-                    "current_profit",
-                    0.0
+                return None
+            if local_ticket != observed_ticket:
+                Logger.error(
+                    "Conflitto sincronizzazione MT5: ticket locale "
+                    f"#{local_ticket} diverso dal ticket osservato "
+                    f"#{observed_ticket}; ciclo sospeso senza aggiornamenti."
                 )
+                return None
+
+        if not self._persist_mt5_snapshot(positions, status="fresh"):
+            Logger.error(
+                "Snapshot MT5 non persistito; sincronizzazione e nuovi ingressi sospesi."
             )
+            return None
 
-            closed["mt5_ticket"] = int(
-                position.get(
-                    "mt5_ticket",
-                    0
-                )
-                or 0
-            )
-
-            # =================================
-            # RESET POSITION CONTROLLER
-            # =================================
-
-            self.position_controller.reset()
-
-            Logger.success(
-                "MT5: posizione scomparsa. "
-                "Chiusura esterna sincronizzata "
-                "con Phoenix."
-            )
-
-            # =================================
-            # PROCESS CLOSED TRADE
-            # =================================
-
-            processed = (
-                self._process_closed_position(
-                    closed
-                )
-            )
-
-            if not processed:
-
-                Logger.warning(
-                    "Chiusura MT5 rilevata ma "
-                    "processamento trade non completato."
-                )
-
-            return processed
 
         # =================================
         # PHOENIX NON HA POSIZIONE
@@ -268,7 +346,7 @@ class LiveTradingEngine:
                 "Tipo posizione MT5 non riconosciuto."
             )
 
-            return False
+            return None
 
         entry = float(
             getattr(
@@ -337,7 +415,7 @@ class LiveTradingEngine:
                 "la sincronizzazione."
             )
 
-            return False
+            return None
 
         if (
             stop_loss <= 0
@@ -349,7 +427,7 @@ class LiveTradingEngine:
                 "Sincronizzazione ignorata."
             )
 
-            return False
+            return None
 
         opened = (
             self.position_controller.open_position(
@@ -370,7 +448,7 @@ class LiveTradingEngine:
         )
 
         if not opened:
-            return False
+            return None
 
         phoenix_position = (
             self.position_controller.get_position()
@@ -383,7 +461,7 @@ class LiveTradingEngine:
                 "dopo la sincronizzazione MT5."
             )
 
-            return False
+            return None
 
         phoenix_position["mt5_ticket"] = ticket
 
@@ -1260,7 +1338,18 @@ class LiveTradingEngine:
                 # SINCRONIZZAZIONE MT5
                 # =================================
 
-                self._sync_mt5_position()
+                sync_result = self._sync_mt5_position()
+                if sync_result is None:
+                    time.sleep(delay)
+                    continue
+
+                if self._pending_close_state() is not None:
+                    Logger.warning(
+                        "Chiusura pendente/non riconciliata: gestione e nuovi "
+                        "ingressi sospesi."
+                    )
+                    time.sleep(delay)
+                    continue
 
                 # =================================
                 # POSIZIONE APERTA
