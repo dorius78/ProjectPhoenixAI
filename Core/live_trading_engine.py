@@ -62,6 +62,7 @@ from Logs.logger import Logger
 from Core.trading_guard import TradingGuard
 from Core.mt5_account_context import MT5AccountContext
 from Core.mt5_position_identity import MT5PositionIdentity
+from Database.mt5_opening_intent_store import MT5OpeningIntentStore
 
 
 class LiveTradingEngine:
@@ -78,6 +79,7 @@ class LiveTradingEngine:
         *,
         verified_mt5_opening_context=None,
         mt5_opening_continuity_verified=False,
+        mt5_opening_store=None,
     ):
 
         Logger.success(
@@ -92,10 +94,11 @@ class LiveTradingEngine:
         self.backtest = backtest
         self.database = database
         # A trusted caller must verify both continuity and the active account.
-        # There is deliberately no production provider for either in Phase 2.
+        # There is deliberately no production continuity or account provider.
         self._verified_mt5_opening_context = verified_mt5_opening_context
         self._mt5_opening_continuity_verified = mt5_opening_continuity_verified is True
         self._mt5_opening_pending = False
+        self._mt5_opening_store = mt5_opening_store
         self._mt5_opening_scope = None
 
         self.guard = TradingGuard(
@@ -1005,11 +1008,46 @@ class LiveTradingEngine:
                 return False
         return getattr(position, "symbol", None) == identity.symbol
 
+    def _mt5_opening_ready(self):
+        store = getattr(self, "_mt5_opening_store", None)
+        if getattr(self, "_mt5_opening_pending", False) or not isinstance(store, MT5OpeningIntentStore):
+            return False
+        try:
+            active = store.recover()
+        except Exception as error:
+            Logger.warning(f"Archivio aperture MT5 non verificabile: {type(error).__name__}")
+            return False
+        return active is None and getattr(self, "_mt5_opening_continuity_verified", False)
+
+    @staticmethod
+    def _opening_outcome(order):
+        if not isinstance(order, dict):
+            return "SUBMISSION_UNKNOWN", {}
+        status = order.get("submission_status")
+        if status not in ("ACCEPTED", "SUBMISSION_UNKNOWN", "NOT_SENT", "DEFINITIVELY_REJECTED"):
+            return "SUBMISSION_UNKNOWN", {}
+        broker = order.get("mt5", order)
+        if broker is None and status == "NOT_SENT":
+            return status, {}
+        if not isinstance(broker, dict) or broker.get("submission_status") != status:
+            return "SUBMISSION_UNKNOWN", {}
+        tickets = {}
+        for field in ("order_ticket", "deal_ticket", "position_ticket", "position_identifier"):
+            value = broker.get(field)
+            if isinstance(value, Integral) and not isinstance(value, bool) and value > 0:
+                tickets[field] = value
+            elif status in ("NOT_SENT", "DEFINITIVELY_REJECTED") and value is not None and (
+                not isinstance(value, Integral) or isinstance(value, bool) or value != 0
+            ):
+                return "SUBMISSION_UNKNOWN", {}
+        if status in ("NOT_SENT", "DEFINITIVELY_REJECTED") and tickets:
+            return "SUBMISSION_UNKNOWN", tickets
+        return status, tickets
+
     def _submit_mt5_opening(self, trade, bridge):
         if (
-            not getattr(self, "_mt5_opening_continuity_verified", False)
-            or getattr(self, "_mt5_opening_pending", False)
-            or self.position_controller.has_position()
+            self.position_controller.has_position()
+            or not self._mt5_opening_ready()
         ):
             return False
 
@@ -1028,14 +1066,26 @@ class LiveTradingEngine:
         if self._read_mt5_opening_context(bridge, symbol) != context:
             return False
 
-        # Set before dispatch. Any exception or interrupted local registration
-        # leaves the process blocked, even if subsequent positions reads are empty.
+        # Only the caller that commits a new reservation may dispatch.
+        # Reopening an existing reservation never grants permission to send.
         self._mt5_opening_pending = True
+        store = self._mt5_opening_store
         try:
-            order = self.execution.execute(trade)
+            intent_id = store.prepare(context)
             if self._read_mt5_opening_context(bridge, symbol) != context:
                 return False
-            status = order.get("submission_status") if isinstance(order, dict) else None
+            try:
+                order = self.execution.execute(trade)
+            except Exception as error:
+                Logger.warning(f"Esito apertura MT5 incerto: {type(error).__name__}")
+                order = None
+
+            status, tickets = (
+                self._opening_outcome(order)
+                if self._read_mt5_opening_context(bridge, symbol) == context
+                else ("SUBMISSION_UNKNOWN", {})
+            )
+            store.record_outcome(intent_id, status, **tickets)
             if status in ("NOT_SENT", "DEFINITIVELY_REJECTED"):
                 self._mt5_opening_pending = False
                 return False
@@ -1165,17 +1215,17 @@ class LiveTradingEngine:
                 # SINCRONIZZAZIONE MT5
                 # =================================
 
-                sync_result = self._sync_mt5_position()
-                if sync_result is None:
-                    time.sleep(delay)
-                    continue
-
                 mt5_bridge = self._mt5_opening_bridge()
-                if mt5_bridge is not None and (
-                    getattr(self, "_mt5_opening_pending", False)
-                    or not getattr(self, "_mt5_opening_continuity_verified", False)
-                ):
-                    Logger.warning("Continuita apertura MT5 non verificata; ciclo sospeso.")
+                # Keep position snapshots available for diagnostics, including
+                # when a durable opening prevents new entries.
+                opening_blocked = (
+                    mt5_bridge is not None and not self.position_controller.has_position()
+                    and not self._mt5_opening_ready()
+                )
+                sync_result = self._sync_mt5_position()
+                if sync_result is None or opening_blocked:
+                    if opening_blocked:
+                        Logger.warning("Ingressi MT5 sospesi: apertura o continuita da verificare.")
                     time.sleep(delay)
                     continue
 
