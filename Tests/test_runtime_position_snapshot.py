@@ -111,7 +111,8 @@ def test_live_engine_persists_verified_phoenix_broker_snapshot(tmp_path):
     )
     engine.position_controller = PositionController()
 
-    assert engine._sync_mt5_position() is True
+    assert engine._sync_mt5_position() is None
+    assert engine.position_controller.position is None
     snapshot = database.load_mt5_position_snapshot()
     assert snapshot["status"] == "fresh"
     assert snapshot["positions"][0]["ticket"] == 71

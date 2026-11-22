@@ -603,6 +603,16 @@ class MT5Broker:
     # =====================================
 
     def execute(self, trade, dry_run=False):
+        result = self._execute_opening(trade, dry_run)
+        return {
+            "submission_status": "NOT_SENT",
+            "position_identifier": None,
+            "resolution_status": "UNRESOLVED",
+            "resolution_reason": "ORDER_NOT_SENT",
+            **result,
+        }
+
+    def _execute_opening(self, trade, dry_run):
 
         # =================================================
         # PHOENIX HARD SAFETY GATE
@@ -823,72 +833,76 @@ class MT5Broker:
             "type_filling": mt5.ORDER_FILLING_IOC,
         }
 
-        result = mt5.order_send(request)
+        try:
+            result = mt5.order_send(request)
+            code = _positive_mt5_id(getattr(result, "retcode", None))
+            raw_order = getattr(result, "order", None)
+            raw_deal = getattr(result, "deal", None)
+        except Exception as error:
+            Logger.warning(f"Esito invio apertura MT5 incerto: {type(error).__name__}")
+            code, raw_order, raw_deal = None, None, None
 
-        if result is None or result.retcode != mt5.TRADE_RETCODE_DONE:
-
-            code = result.retcode if result else None
-
-            comment = result.comment if result else "nessuna risposta"
-
-            Logger.warning(
-                f"Ordine MT5 rifiutato: [{code}] {comment}"
+        order_ticket = _positive_mt5_id(raw_order)
+        deal_ticket = _positive_mt5_id(raw_deal)
+        if code is None or code != mt5.TRADE_RETCODE_DONE:
+            # A synchronous market-closed response with no order/deal has
+            # a definite outcome. Other responses may describe partial fills,
+            # accepted orders awaiting execution or a transport failure.
+            rejected = code == 10018 and all(
+                isinstance(value, Integral) and not isinstance(value, bool)
+                and value == 0
+                for value in (raw_order, raw_deal)
             )
-
-            # E76.5 - MARKET CLOSED
-            # MT5 retcode 10018 = Market closed.
-            # Non e' un errore di strategia: l'ordine non deve
-            # essere ritentato immediatamente.
-
-            if code == 10018:
-
-                return {
-                    "success": False,
-                    "executed": False,
-                    "market_closed": True,
-                    "reason": "Market closed",
-                    "retcode": code
-                }
-
+            reason = "Market closed" if rejected else f"Esito apertura MT5 incerto [{code}]"
+            Logger.warning(reason)
             return {
                 "success": False,
                 "executed": False,
-                "reason": f"[{code}] {comment}",
-                "retcode": code
+                "submission_status": (
+                    "DEFINITIVELY_REJECTED" if rejected else "SUBMISSION_UNKNOWN"
+                ),
+                "resolution_reason": (
+                    "MARKET_CLOSED" if rejected else "SUBMISSION_OUTCOME_UNKNOWN"
+                ),
+                "reason": reason,
+                "retcode": code,
+                "order_ticket": order_ticket or 0,
+                "deal_ticket": deal_ticket or 0,
+                **({"market_closed": True} if rejected else {}),
             }
 
-        Logger.success(
-            f"Ordine MT5 eseguito: {side} {symbol} "
-            f"{volume} lotti @ {result.price}"
-        )
-
-        order_ticket = int(getattr(result, "order", 0) or 0)
-        deal_ticket = int(getattr(result, "deal", 0) or 0)
-        resolution = self._resolve_position_ticket(
-            order_ticket, deal_ticket, symbol
-        )
-        position_ticket = resolution.position_ticket or 0
-        if position_ticket <= 0:
-            Logger.warning(
-                "Ordine eseguito, ma posizione MT5 non risolta "
-                f"({resolution.reason}); nessun ticket sostitutivo verr?? usato."
-            )
+        try:
+            resolution = self._resolve_position_ticket(order_ticket, deal_ticket, symbol)
+            fill_price = _finite_positive_number(getattr(result, "price", None))
+        except Exception as error:
+            Logger.warning(f"Risoluzione apertura MT5 fallita: {type(error).__name__}")
+            resolution = PositionResolution("UNRESOLVED", reason="POST_SEND_READ_FAILED")
+            fill_price = None
+        position_ticket = resolution.position_ticket if resolution.resolved else 0
+        if not position_ticket:
+            Logger.warning(f"Identita posizione MT5 non risolta ({resolution.reason}).")
         return {
-            "success": True,
+            "success": bool(position_ticket) and fill_price is not None,
+            "executed": True,
+            "submission_status": "ACCEPTED",
             "symbol": trade["symbol"],
             "side": side,
-            "entry": float(result.price),
+            "entry": fill_price,
             "stop_loss": float(trade["stop_loss"]),
             "take_profit": float(trade["take_profit"]),
             "size": trade.get("size", 1.0),
-            "position_ticket": position_ticket,
-            "order_ticket": order_ticket,
-            "deal_ticket": deal_ticket,
-            "mt5_ticket": position_ticket,
-            "mt5_order_ticket": order_ticket,
-            "mt5_deal_ticket": deal_ticket,
+            "position_ticket": position_ticket or 0,
+            "position_identifier": resolution.position_identifier,
+            "resolution_status": resolution.status,
+            "resolution_reason": resolution.reason,
+            "order_ticket": order_ticket or 0,
+            "deal_ticket": deal_ticket or 0,
+            "mt5_ticket": position_ticket or 0,
+            "mt5_order_ticket": order_ticket or 0,
+            "mt5_deal_ticket": deal_ticket or 0,
             "mt5_symbol": symbol,
-            "mt5_volume": volume
+            "mt5_volume": volume,
+            "magic": self.magic,
         }
 
     # =====================================

@@ -55,10 +55,13 @@ Trading Guard
 
 import time
 from datetime import datetime, timezone
-from numbers import Integral
+from math import isfinite
+from numbers import Integral, Real
 
 from Logs.logger import Logger
 from Core.trading_guard import TradingGuard
+from Core.mt5_account_context import MT5AccountContext
+from Core.mt5_position_identity import MT5PositionIdentity
 
 
 class LiveTradingEngine:
@@ -71,7 +74,10 @@ class LiveTradingEngine:
         position_controller,
         portfolio,
         backtest,
-        database
+        database,
+        *,
+        verified_mt5_opening_context=None,
+        mt5_opening_continuity_verified=False,
     ):
 
         Logger.success(
@@ -85,6 +91,12 @@ class LiveTradingEngine:
         self.portfolio = portfolio
         self.backtest = backtest
         self.database = database
+        # A trusted caller must verify both continuity and the active account.
+        # There is deliberately no production provider for either in Phase 2.
+        self._verified_mt5_opening_context = verified_mt5_opening_context
+        self._mt5_opening_continuity_verified = mt5_opening_continuity_verified is True
+        self._mt5_opening_pending = False
+        self._mt5_opening_scope = None
 
         self.guard = TradingGuard(
             self.portfolio.get_balance()
@@ -191,12 +203,20 @@ class LiveTradingEngine:
             self.position_controller.has_position()
         )
 
-        bridge = getattr(self.execution, "mt5", None)
-        if bridge is None:
-            bridge = self.execution
-
+        bridge = self._mt5_opening_bridge()
         if bridge is None:
             return None if phoenix_has_position else False
+        if getattr(self, "_mt5_opening_pending", False):
+            return None
+
+        identity = None
+        if phoenix_has_position:
+            local_position = self.position_controller.get_position()
+            if isinstance(local_position, dict):
+                identity = local_position.get("mt5_identity")
+        context_before = None
+        if isinstance(identity, MT5PositionIdentity) and isinstance(local_position.get("symbol"), str):
+            context_before = self._read_mt5_opening_context(bridge, local_position["symbol"])
 
         get_positions = getattr(
             bridge,
@@ -264,230 +284,31 @@ class LiveTradingEngine:
             return None
 
         if phoenix_has_position:
-            local_position = self.position_controller.get_position()
-            local_ticket = (
-                local_position.get("mt5_ticket")
-                if isinstance(local_position, dict)
-                else None
-            )
-            observed_ticket = getattr(positions[0], "ticket", None)
-            valid_local_ticket = (
-                isinstance(local_ticket, Integral)
-                and not isinstance(local_ticket, bool)
-                and local_ticket > 0
-            )
-            valid_observed_ticket = (
-                isinstance(observed_ticket, Integral)
-                and not isinstance(observed_ticket, bool)
-                and observed_ticket > 0
-            )
-            if not valid_local_ticket or not valid_observed_ticket:
-                Logger.error(
-                    "Conflitto sincronizzazione MT5: ticket locale o osservato "
-                    "mancante/non valido; ciclo sospeso senza aggiornamenti."
-                )
+            local_ticket = local_position.get("mt5_ticket") if isinstance(local_position, dict) else None
+            if (
+                context_before is None
+                or self._read_mt5_opening_context(bridge, local_position["symbol"]) != context_before
+                or not self._matches_mt5_position(identity, positions[0])
+                or not isinstance(local_ticket, Integral)
+                or isinstance(local_ticket, bool)
+                or local_ticket != identity.position_ticket
+            ):
+                Logger.error("Identita MT5 locale o osservata non verificabile; ciclo sospeso.")
                 return None
-            if local_ticket != observed_ticket:
-                Logger.error(
-                    "Conflitto sincronizzazione MT5: ticket locale "
-                    f"#{local_ticket} diverso dal ticket osservato "
-                    f"#{observed_ticket}; ciclo sospeso senza aggiornamenti."
-                )
+            try:
+                context_before.require_matching_identity(identity)
+            except (TypeError, ValueError):
+                Logger.error("Contesto MT5 divergente; ciclo sospeso.")
                 return None
 
         if not self._persist_mt5_snapshot(positions, status="fresh"):
-            Logger.error(
-                "Snapshot MT5 non persistito; sincronizzazione e nuovi ingressi sospesi."
-            )
+            Logger.error("Snapshot MT5 non persistito; ciclo sospeso.")
             return None
 
-
-        # =================================
-        # PHOENIX NON HA POSIZIONE
-        # =================================
-
-        if not positions:
-            return False
-
-        # =================================
-        # POSIZIONE MT5 DA SINCRONIZZARE
-        # =================================
-
-        if phoenix_has_position:
-            return False
-
-        position = positions[0]
-
-        symbol = str(
-            getattr(
-                position,
-                "symbol",
-                "BTCUSD"
-            )
-        )
-
-        position_type = int(
-            getattr(
-                position,
-                "type",
-                -1
-            )
-        )
-
-        if position_type == 0:
-            side = "BUY"
-
-        elif position_type == 1:
-            side = "SELL"
-
-        else:
-
-            Logger.warning(
-                "Tipo posizione MT5 non riconosciuto."
-            )
-
+        if positions and not phoenix_has_position:
+            Logger.error("Posizione MT5 senza identita locale correlata; adozione sospesa.")
             return None
-
-        entry = float(
-            getattr(
-                position,
-                "price_open",
-                0.0
-            )
-        )
-
-        stop_loss = float(
-            getattr(
-                position,
-                "sl",
-                0.0
-            )
-        )
-
-        take_profit = float(
-            getattr(
-                position,
-                "tp",
-                0.0
-            )
-        )
-
-        size = float(
-            getattr(
-                position,
-                "volume",
-                0.0
-            )
-        )
-
-        current_price = float(
-            getattr(
-                position,
-                "price_current",
-                entry
-            )
-        )
-
-        ticket = int(
-            getattr(
-                position,
-                "ticket",
-                0
-            )
-        )
-
-        magic = int(
-            getattr(
-                position,
-                "magic",
-                0
-            )
-        )
-
-        if (
-            ticket <= 0
-            or entry <= 0
-            or size <= 0
-        ):
-
-            Logger.warning(
-                "Posizione MT5 non valida per "
-                "la sincronizzazione."
-            )
-
-            return None
-
-        if (
-            stop_loss <= 0
-            or take_profit <= 0
-        ):
-
-            Logger.warning(
-                "MT5: SL/TP non validi. "
-                "Sincronizzazione ignorata."
-            )
-
-            return None
-
-        opened = (
-            self.position_controller.open_position(
-
-                side=side,
-
-                entry=entry,
-
-                stop_loss=stop_loss,
-
-                take_profit=take_profit,
-
-                symbol=symbol,
-
-                size=size
-
-            )
-        )
-
-        if not opened:
-            return None
-
-        phoenix_position = (
-            self.position_controller.get_position()
-        )
-
-        if phoenix_position is None:
-
-            Logger.error(
-                "Posizione Phoenix non disponibile "
-                "dopo la sincronizzazione MT5."
-            )
-
-            return None
-
-        phoenix_position["mt5_ticket"] = ticket
-
-        phoenix_position["mt5_symbol"] = symbol
-
-        phoenix_position["magic"] = magic
-
-        phoenix_position["current_price"] = (
-            current_price
-        )
-
-        phoenix_position["current_profit"] = float(
-            getattr(
-                position,
-                "profit",
-                0.0
-            )
-        )
-
-        Logger.success(
-            "Posizione MT5 sincronizzata con Phoenix: "
-            f"{symbol} #{ticket} {side}"
-        )
-
-        return True
-
+        return False
 
     # =====================================
     # PREZZO CORRENTE
@@ -1146,174 +967,180 @@ class LiveTradingEngine:
     # APERTURA POSIZIONE
     # =====================================
 
-    def _open_position_from_order(
-        self,
-        order
-    ):
+    def _mt5_opening_bridge(self):
+        bridge = getattr(self.execution, "mt5", None)
+        if bridge is None and callable(getattr(self.execution, "get_phoenix_positions", None)):
+            bridge = self.execution
+        return bridge
 
-        if order is None:
-
-            return False
-
-        if not order.get(
-            "success",
-            False
+    def _read_mt5_opening_context(self, bridge, symbol):
+        # This callback is an integration boundary, not an authentication
+        # mechanism. In particular a synthetic binding cannot supply it in production.
+        provider = getattr(self, "_verified_mt5_opening_context", None)
+        if not callable(provider):
+            return None
+        try:
+            context = provider(bridge, symbol)
+        except Exception as error:
+            Logger.warning(f"Contesto apertura MT5 non disponibile: {type(error).__name__}")
+            return None
+        magic = getattr(bridge, "magic", None)
+        if (
+            isinstance(context, MT5AccountContext) and context.phoenix_symbol == symbol
+            and isinstance(magic, Integral) and not isinstance(magic, bool)
+            and context.magic == magic
         ):
+            return context
+        return None
 
+    @staticmethod
+    def _matches_mt5_position(identity, position):
+        for field, expected in (
+            ("identifier", identity.position_identifier),
+            ("ticket", identity.position_ticket),
+            ("magic", identity.magic),
+        ):
+            observed = getattr(position, field, None)
+            if not isinstance(observed, Integral) or isinstance(observed, bool) or observed != expected:
+                return False
+        return getattr(position, "symbol", None) == identity.symbol
+
+    def _submit_mt5_opening(self, trade, bridge):
+        if (
+            not getattr(self, "_mt5_opening_continuity_verified", False)
+            or getattr(self, "_mt5_opening_pending", False)
+            or self.position_controller.has_position()
+        ):
             return False
 
-        # =================================
-        # MT5 TICKET SAFETY GUARD
-        # =================================
-        bridge = getattr(getattr(self, "execution", None), "mt5", None)
+        symbol = trade.get("symbol")
+        context = self._read_mt5_opening_context(bridge, symbol)
+        if context is None:
+            return False
+        scope = (context.account_scope_id, context.server_id)
+        if self._mt5_opening_scope not in (None, scope):
+            return False
+        self._mt5_opening_scope = scope
+
+        positions = bridge.get_phoenix_positions()
+        if not isinstance(positions, (list, tuple)) or positions:
+            return False
+        if self._read_mt5_opening_context(bridge, symbol) != context:
+            return False
+
+        # Set before dispatch. Any exception or interrupted local registration
+        # leaves the process blocked, even if subsequent positions reads are empty.
+        self._mt5_opening_pending = True
+        try:
+            order = self.execution.execute(trade)
+            if self._read_mt5_opening_context(bridge, symbol) != context:
+                return False
+            status = order.get("submission_status") if isinstance(order, dict) else None
+            if status in ("NOT_SENT", "DEFINITIVELY_REJECTED"):
+                self._mt5_opening_pending = False
+                return False
+            if status == "ACCEPTED" and self._open_position_from_order(order, context):
+                self._mt5_opening_pending = False
+                return True
+        except Exception as error:
+            Logger.error(f"Apertura MT5 da riconciliare: {type(error).__name__}")
+        return False
+
+    def _open_position_from_order(self, order, mt5_context=None):
+        if not isinstance(order, dict) or order.get("success") is not True:
+            return False
+
+        bridge = self._mt5_opening_bridge()
+        position_metadata = {
+            "mt5_ticket": 0, "mt5_order_ticket": 0, "mt5_deal_ticket": 0,
+            "mt5_symbol": order["symbol"], "mt5_volume": 0.0,
+        }
+        values = order
         if bridge is not None:
-            mt5_result = order.get("mt5", {})
-            if not isinstance(mt5_result, dict):
-                mt5_result = {}
-
-            raw_ticket = mt5_result.get(
-                "position_ticket",
-                mt5_result.get("mt5_ticket", order.get("position_ticket", 0))
-            )
+            if not isinstance(mt5_context, MT5AccountContext):
+                return False
+            values = order if bridge is self.execution else order.get("mt5")
+            if (
+                not isinstance(values, dict)
+                or values.get("submission_status") != "ACCEPTED"
+                or values.get("resolution_status") != "RESOLVED"
+                or values.get("symbol") != mt5_context.phoenix_symbol
+                or order.get("symbol") != mt5_context.phoenix_symbol
+            ):
+                return False
             try:
-                ticket = int(raw_ticket or 0)
-            except (TypeError, ValueError, OverflowError):
-                ticket = 0
-
-            if ticket <= 0:
-                Logger.error(
-                    "MT5 ha segnalato un ordine senza ticket posizione "
-                    "verificato. Registrazione Phoenix annullata; "
-                    "serve riconciliazione con MT5."
+                identity = MT5PositionIdentity(
+                    account_scope_id=mt5_context.account_scope_id,
+                    server_id=mt5_context.server_id,
+                    position_identifier=values.get("position_identifier"),
+                    position_ticket=values.get("position_ticket"),
+                    order_ticket=values.get("order_ticket"),
+                    deal_ticket=values.get("deal_ticket"),
+                    symbol=values.get("mt5_symbol"),
+                    magic=values.get("magic"),
+                    resolver_status=values["resolution_status"],
+                    resolver_reason=values.get("resolution_reason"),
                 )
+                mt5_context.require_matching_identity(identity)
+            except (TypeError, ValueError):
+                return False
+            for alias, ticket in (
+                ("mt5_ticket", identity.position_ticket),
+                ("mt5_order_ticket", identity.order_ticket),
+                ("mt5_deal_ticket", identity.deal_ticket),
+            ):
+                aliased = values.get(alias, ticket)
+                if (
+                    ticket is None or not isinstance(aliased, Integral)
+                    or isinstance(aliased, bool) or aliased != ticket
+                ):
+                    return False
+
+            for field in ("entry", "stop_loss", "take_profit", "size", "mt5_volume"):
+                value = values.get(field)
+                if not isinstance(value, Real) or isinstance(value, bool) or not isfinite(value) or value <= 0:
+                    return False
+            if values.get("side") not in ("BUY", "SELL"):
+                return False
+            phoenix_symbol = mt5_context.phoenix_symbol
+            if self._read_mt5_opening_context(bridge, phoenix_symbol) != mt5_context:
+                return False
+            positions = bridge.get_phoenix_positions()
+            if (
+                not isinstance(positions, (list, tuple)) or len(positions) != 1
+                or not self._matches_mt5_position(identity, positions[0])
+                or self._read_mt5_opening_context(bridge, phoenix_symbol) != mt5_context
+            ):
                 return False
 
-        # =================================
-        # POSITION CONTROLLER
-        # =================================
+            position_metadata = {
+                "mt5_identity": identity,
+                "mt5_position_identifier": identity.position_identifier,
+                "mt5_ticket": identity.position_ticket,
+                "mt5_order_ticket": identity.order_ticket,
+                "mt5_deal_ticket": identity.deal_ticket,
+                "mt5_symbol": identity.symbol,
+                "mt5_volume": float(values["mt5_volume"]),
+                "magic": identity.magic,
+            }
 
-        opened = (
-            self.position_controller.open_position(
-
-                side=order["side"],
-
-                entry=order["entry"],
-
-                stop_loss=order["stop_loss"],
-
-                take_profit=order["take_profit"],
-
-                symbol=order["symbol"],
-
-                size=order["size"]
-
-            )
-        )
-
-        if not opened:
-
-            Logger.warning(
-                "Execution riuscita ma "
-                "Position Controller non "
-                "ha aperto la posizione."
-            )
-
-            return False
-
-        # =================================
-        # PORTFOLIO
-        # =================================
-
-        position = (
-            self.position_controller.get_position()
-        )
-
-        if position is None:
-
-            Logger.error(
-                "Position Controller: posizione "
-                "non disponibile dopo l'apertura."
-            )
-
-            return False
-
-        # =================================
-        # METADATI MT5
-        # =================================
-
-        mt5_result = order.get(
-            "mt5",
-            {}
-        )
-
-        if not isinstance(
-            mt5_result,
-            dict
+        if not self.position_controller.open_position(
+            side=values["side"],
+            entry=values["entry"],
+            stop_loss=values["stop_loss"],
+            take_profit=values["take_profit"],
+            symbol=order["symbol"],
+            size=values["size"],
         ):
-            mt5_result = {}
+            return False
+        position = self.position_controller.get_position()
+        if position is None:
+            return False
 
-        position["mt5_ticket"] = int(
-            mt5_result.get("position_ticket", mt5_result.get("mt5_ticket", 0)) or 0
-        )
-        position["mt5_order_ticket"] = int(
-            mt5_result.get(
-                "order_ticket",
-                mt5_result.get("mt5_order_ticket", order.get("order_ticket", 0))
-            ) or 0
-        )
-        position["mt5_deal_ticket"] = int(
-            mt5_result.get(
-                "deal_ticket",
-                mt5_result.get("mt5_deal_ticket", order.get("deal", 0))
-            ) or 0
-        )
-        position["mt5_symbol"] = str(
-            mt5_result.get("mt5_symbol", order.get("symbol", "")) or ""
-        )
-        position["mt5_volume"] = float(
-            mt5_result.get("mt5_volume", order.get("mt5_volume", 0.0)) or 0.0
-        )
-
-        # =================================
-        # MAGIC
-        # =================================
-
-        bridge = getattr(
-            self.execution,
-            "mt5",
-            None
-        )
-
-        if bridge is not None:
-
-            position["magic"] = int(
-                getattr(
-                    bridge,
-                    "magic",
-                    0
-                )
-                or 0
-            )
-
-        # =================================
-        # PORTFOLIO
-        # =================================
-
-        self.portfolio.add(
-            order["symbol"],
-            position
-        )
-
-        Logger.success(
-            "Posizione registrata "
-            "nel Portfolio."
-        )
-
+        position.update(position_metadata)
+        self.portfolio.add(order["symbol"], position)
+        Logger.success("Posizione registrata nel Portfolio.")
         return True
-
-    # =====================================
-    # AVVIO
-    # =====================================
 
     def start(
         self,
@@ -1340,6 +1167,15 @@ class LiveTradingEngine:
 
                 sync_result = self._sync_mt5_position()
                 if sync_result is None:
+                    time.sleep(delay)
+                    continue
+
+                mt5_bridge = self._mt5_opening_bridge()
+                if mt5_bridge is not None and (
+                    getattr(self, "_mt5_opening_pending", False)
+                    or not getattr(self, "_mt5_opening_continuity_verified", False)
+                ):
+                    Logger.warning("Continuita apertura MT5 non verificata; ciclo sospeso.")
                     time.sleep(delay)
                     continue
 
@@ -1537,11 +1373,12 @@ class LiveTradingEngine:
                     signal.get("valid", False)
                 ):
 
-                    order = (
-                        self.execution.execute(
-                            trade
-                        )
-                    )
+                    if mt5_bridge is not None:
+                        self._submit_mt5_opening(trade, mt5_bridge)
+                        time.sleep(delay)
+                        continue
+
+                    order = self.execution.execute(trade)
 
                     # =================================
                     # ORDINE NON ESEGUITO

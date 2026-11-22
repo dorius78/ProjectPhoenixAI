@@ -212,14 +212,14 @@ def test_sync_does_not_confirm_missing_position_without_proof(positions):
     assert engine.position_controller.reset_called is False
 
 
-def test_sync_matching_local_and_mt5_ticket_preserves_position():
+def test_sync_matching_ticket_without_stable_identity_preserves_and_blocks_position():
     engine = make_sync_engine(
         {"mt5_ticket": 222, "symbol": "BTC-USD"},
         [make_position(222, 260813)],
     )
     engine.database = None
 
-    assert engine._sync_mt5_position() is False
+    assert engine._sync_mt5_position() is None
     assert engine.position_controller.get_position()["mt5_ticket"] == 222
 
 
@@ -269,3 +269,48 @@ def test_get_phoenix_positions_distinguishes_read_failure(monkeypatch):
     fake.read_error = True
 
     assert broker.get_phoenix_positions() is None
+
+
+def make_live_engine_for_open(execution):
+    class PositionController:
+        position = None
+
+        def open_position(self, **values):
+            self.position = dict(values)
+            return True
+
+        def get_position(self):
+            return self.position
+
+    class Portfolio:
+        def add(self, symbol, position):
+            self.added = (symbol, position)
+
+    engine = LiveTradingEngine.__new__(LiveTradingEngine)
+    engine.execution = execution
+    engine.position_controller = PositionController()
+    engine.portfolio = Portfolio()
+    return engine
+
+
+def test_direct_mt5_broker_order_with_ticket_only_lacks_verified_identity():
+    broker = SimpleNamespace(get_phoenix_positions=lambda: [], magic=260813)
+    engine = make_live_engine_for_open(broker)
+    order = {
+        "success": True,
+        "symbol": "BTC-USD",
+        "side": "BUY",
+        "entry": 100.0,
+        "stop_loss": 95.0,
+        "take_profit": 110.0,
+        "size": 0.1,
+        "position_ticket": 93157369,
+        "order_ticket": 12345,
+        "deal_ticket": 67890,
+        "mt5_symbol": "BTCUSD",
+        "mt5_volume": 0.1,
+    }
+
+    assert engine._open_position_from_order(order) is False
+    assert engine.position_controller.get_position() is None
+    assert not hasattr(engine.portfolio, "added")

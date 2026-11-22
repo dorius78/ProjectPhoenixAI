@@ -184,6 +184,7 @@ class ExecutionEngine:
                 "reason": reason,
 
                 "order": None,
+                **({"submission_status": "NOT_SENT"} if self.mt5_enabled else {}),
 
                 "mt5": None
 
@@ -233,7 +234,7 @@ class ExecutionEngine:
         # MT5 NON CONFIGURATO
         # =================================
 
-        if self.mt5 is None:
+        if self.mt5 is None or order["symbol"] != self.symbol:
 
             return {
 
@@ -245,8 +246,11 @@ class ExecutionEngine:
 
                 "dry_run": False,
 
-                "message":
-                    "MT5 Bridge non configurato",
+                "submission_status": "NOT_SENT",
+                "message": (
+                    "MT5 Bridge non configurato" if self.mt5 is None
+                    else "Simbolo ordine diverso dal simbolo MT5 configurato"
+                ),
 
                 "mt5": None
 
@@ -288,19 +292,14 @@ class ExecutionEngine:
         # ESECUZIONE MT5
         # =================================
 
-        result = self.mt5.execute(
-
-            mt5_trade,
-
-            dry_run=self.mt5_dry_run
-
-        )
-
-        executed = bool(
-            result.get(
-                "executed",
-                False
-            )
+        broker_result = self.mt5.execute(mt5_trade, dry_run=self.mt5_dry_run)
+        result = broker_result if isinstance(broker_result, dict) else {}
+        submission_status = result.get("submission_status", "SUBMISSION_UNKNOWN")
+        executed = submission_status == "ACCEPTED" and result.get("executed") is True
+        resolved = (
+            executed and result.get("success") is True
+            and result.get("resolution_status") == "RESOLVED"
+            and result.get("entry") is not None
         )
 
         dry_run = bool(
@@ -343,8 +342,8 @@ class ExecutionEngine:
 
             **order,
 
-            "success":
-                executed,
+            "success": resolved,
+            "submission_status": submission_status,
 
             "executed":
                 executed,
@@ -359,8 +358,7 @@ class ExecutionEngine:
             # MT5 RESULT PROPAGATION
             # =================================
 
-            "mt5":
-                result,
+            "mt5": broker_result,
 
             "ticket":
                 result.get("ticket")
