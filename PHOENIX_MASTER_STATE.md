@@ -3018,3 +3018,52 @@ AGGIORNAMENTO GATE OOS E LEARNING - 02/11/2026
 - LIVE e DEMO trading disabilitati.
 - Restano da implementare acquisizione autenticata delle evidenze broker, riconciliazione autorevole e rilascio sicuro delle prenotazioni.
 - Modulo non collegato al percorso operativo Live.
+
+---
+
+## CHECKPOINT V10.4.6 — MT5 Broker Provenance Contract
+Data: 23/11/2026
+
+### Obiettivo
+Definizione e verifica offline dei requisiti dichiarati di provenienza delle evidenze broker MT5, mantenendo il blocco operativo in assenza di autenticazione autorevole.
+
+### Implementazione
+- Creato Core/mt5_broker_provenance_contract.py.
+- Creato Tests/test_mt5_broker_provenance_contract.py.
+- Introdotti BrokerProvenanceEvidence, BrokerProvenanceAssessment e ProvenanceStatus.
+- Implementata assess_broker_provenance().
+- Controllati presenza e tipo dei campi dichiarati relativi a fonte, account, server, sessione, digest e riferimento univoco.
+- Introdotto controllo strutturale del timestamp UTC.
+- Distinti BLOCKED e REQUIREMENTS_DECLARED.
+
+### Sicurezza
+- REQUIREMENTS_DECLARED non equivale ad autenticazione broker.
+- broker_verified=False in tutti i risultati.
+- release_authorized=False in tutti i risultati.
+- Nessuna connessione MT5.
+- Nessun ordine o rilascio operativo.
+- LIVE e DEMO trading disabilitati.
+- Nessuna modifica ai moduli MT5 precedenti.
+
+### Test
+- Sintassi Python: PASS.
+- Test dedicati V10.4.6: 33 passed.
+- Regressione MT5 offline: 681 passed, 359 deselected.
+- Regressione generale offline: 1040 passed.
+- Esclusi Tests/test_mt5_connection.py e Tests/test_demo_safety_gate.py.
+
+### Git
+- Branch: fix/mt5-sync-safety-20261031
+- Commit tecnico: 43593d8
+- Commit documentale precedente: 8a38c29
+- Push remoto V10.4.6 non confermato.
+
+### Limitazioni
+- Nessuna autenticazione crittografica del broker.
+- Nessuna verifica indipendente dell'origine dei dati.
+- Nessuna verifica della freschezza rispetto a un riferimento temporale autorevole.
+- Nessuna protezione completa contro replay.
+- Nessuna autorizzazione per trading o contabilizzazione reale.
+
+### Prossima fase
+Definire il successivo checkpoint secondo la roadmap ufficiale, completando progressivamente i requisiti di autenticità, integrità, binding e anti-replay, senza abilitare l'operatività reale.

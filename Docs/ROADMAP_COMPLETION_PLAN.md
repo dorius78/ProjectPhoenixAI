@@ -546,3 +546,36 @@ Stato: IMPLEMENTATO — VERIFICATO OFFLINE
 
 ### Prossima fase
 V10.4.6 — Definizione e verifica offline dei requisiti per la provenienza autenticata delle evidenze broker, mantenendo il blocco operativo fino a verifica autorevole.
+
+---
+
+## CHECKPOINT V10.4.6 — Broker Provenance Contract
+Data: 23/11/2026
+
+Stato: IMPLEMENTATO E VERIFICATO OFFLINE.
+
+### Attività completate
+- Contratto offline di provenienza broker.
+- Classificazione BLOCKED / REQUIREMENTS_DECLARED.
+- Verifica strutturale dei campi dichiarati.
+- Controllo del timestamp UTC.
+- Blocco permanente dell'autorizzazione operativa.
+- 33 test dedicati superati.
+- 681 test MT5 offline superati.
+- 1040 test della regressione generale offline superati.
+
+Commit tecnico: 43593d8.
+
+### Limitazioni
+Il checkpoint non autentica evidenze broker reali e non abilita LIVE o DEMO.
+
+### Attività ancora aperte
+1. Definire una fonte broker autorevole e verificabile.
+2. Progettare la verifica dell'integrità autenticata.
+3. Collegare le evidenze a identità e sessioni verificate.
+4. Definire controlli di freschezza e anti-replay.
+5. Validare ogni integrazione con test offline fail-closed.
+6. Mantenere separata l'eventuale autorizzazione operativa.
+
+### Prossimo checkpoint
+Da determinare attraverso la roadmap ufficiale e la verifica dei requisiti ancora aperti.
