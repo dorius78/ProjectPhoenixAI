@@ -1,9 +1,279 @@
 # PROJECT PHOENIX AI — Piano di completamento della roadmap
 
-Data revisione: 13/10/2026
+Data revisione: 21/11/2026
 Riferimento: roadmap storica in `Docs/Docs/Docs/03_ROADMAP.md`.
 
-Questo documento aggiunge un piano operativo alla roadmap storica, senza sostituirla. Lo stato viene basato sui moduli presenti, sui checkpoint documentati e sulla suite completa eseguita nell'ultimo checkpoint disponibile (147 test superati). Il superamento dei test verifica il comportamento coperto dai test; non certifica redditività né prontezza per il trading reale.
+## Ultimo checkpoint verificato — 21/11/2026
+
+### V10 Step 17 — Identità e continuità degli archivi sintetici — 21/11/2026
+
+- L'archivio attestazioni assegna un UUID al momento della creazione esplicita e lo include nella radice della catena insieme al binding. Un riferimento conservato separatamente contiene UUID, conteggio e hash del prefisso verificato. Un'estensione valida mantiene il prefisso atteso.
+- La verifica restituisce `SAME_ARCHIVE_VERIFIED` rispetto al riferimento fornito, `REPLACEMENT_DETECTED` per un UUID o prefisso storico diverso in un archivio internamente integro e `CONTINUITY_UNVERIFIABLE` per riferimento assente, binding discordante, file mancante, schema incompatibile o integrità non verificabile.
+- L'archivio degli intenti conserva il riferimento separatamente e lo aggiorna dopo un append confermato o una riconciliazione verificabile. L'append e l'osservazione verificano il prefisso nello stesso snapshot usato per l'operazione. Il replay con riferimento atteso blocca la lettura di storie discordanti. Gli schemi sintetici precedenti richiedono una procedura esplicita di migrazione o acquisizione del riferimento. Nessuna migrazione automatica.
+- I test rilevano una sostituzione vuota o popolata allo stesso percorso, una storia divergente a parità di UUID e lunghezza e un ripristino precedente a revoca o sostituzione già incluse nel riferimento. Due file sostituiti o ripristinati insieme possono concordare localmente. Per rilevarlo serve un riferimento recente conservato fuori da entrambi. Il prefisso noto non copre eventi successivi al suo salvataggio. I commit restano indipendenti e gli hash verificano la coerenza locale.
+- 94 test mirati superati in 87,93 s. Suite offline con 841 test superati in 385,15 s e 3 avvisi Pandas. Esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. Compilazione, controllo diff e whitespace superati.
+- Gate verificati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`. Provisioning, autenticazione broker, integrazione Live, history reale e recovery operativo restano aperti. La contabilizzazione Live resta invariata. Prima di integrare il controllo nel V10 operativo servono una fonte indipendente per il riferimento, politiche di aggiornamento e backup e una procedura esplicita di recupero degli archivi precedenti.
+
+### V10 Step 16 — Recupero dell'esito di riconciliazione dopo crash — 21/11/2026
+
+- I test Windows `spawn` interrompono il processo prima e dopo la lettura, dopo l'osservazione dell'archivio attestazioni, durante l'UPDATE, dopo l'UPDATE prima del commit e dopo il commit prima della risposta. La riapertura verifica UUID, payload e digest. Prima del commit resta lo stato precedente. Dopo il commit resta l'esito salvato.
+- Il ricalcolo in sola lettura sull'archivio attestazioni copre `VERIFIED_REGISTERED`, `NOT_REGISTERED`, `PAYLOAD_CONFLICT` e `HISTORY_UNVERIFIABLE`. Il replay conserva eventi, hash, revoche e sostituzioni. Una riconciliazione identica evita la riscrittura dell'intento.
+- Corretto l'aggiornamento degli esiti conclusivi. Se una nuova osservazione diverge da `VERIFIED_REGISTERED` o `PAYLOAD_CONFLICT`, `reconcile()` solleva `EventIntentError` e conserva il risultato precedente come dato storico. `NOT_REGISTERED` e `HISTORY_UNVERIFIABLE` possono evolvere con una nuova osservazione. Nessun esito di riconciliazione abilita un append.
+- Due riconciliatori concorrenti concordano sullo stesso intento. Prima del commit di un writer l'evento resta assente nello snapshot. Dopo il commit la riconciliazione lo verifica. Un lock oltre il timeout produce `SQLITE_BUSY` senza persistere un successo. I due database conservano transazioni indipendenti.
+- 81 test mirati superati in 78,07 s. Suite offline con 828 test superati in 301,96 s e 3 avvisi Pandas. Esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. Compilazione, controllo diff e whitespace superati.
+- Gate confermati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`. Provisioning reale, autenticazione broker, propagazione Live, history reale e recovery operativo restano aperti. La contabilizzazione Live resta invariata. Prossimo intervento minimo proposto. Definire come l'archivio sintetico distingue una nuova istanza del database attestazioni da una riapertura allo stesso percorso.
+
+### V10 Step 15 — Intento durevole e riconciliazione dopo riavvio — 21/11/2026
+
+- Aggiunti `Database/mt5_session_event_intent_store.py` e `Tests/test_mt5_session_event_intent_store.py`. `intent_archive` vincola il DB sintetico al percorso e al binding dell'archivio attestazioni. `event_intents` conserva UUID originale, payload canonico completo, stato e hash locale. Nel payload restano scope, server, sessione, tipo, timestamp UTC ed eventuale successore.
+- `prepare()` conferma l'intento in SQLite con `synchronous=FULL`. La ripetizione identica restituisce la stessa riga. Un ID con payload discordante viene respinto. I trigger proteggono ID e payload da modifica, cancellazione e sostituzione. Lo stato viene aggiornato insieme al suo hash.
+- `submit_prepared()` richiede un intento confermato e registra `SUBMISSION_UNKNOWN` prima dell'append esplicito. Dopo il riavvio `reconcile()` verifica l'intento, recupera il payload originale e usa `reconcile_event()` dello Step 14 in sola lettura. Registra `VERIFIED_REGISTERED`, `NOT_REGISTERED`, `PAYLOAD_CONFLICT` o `HISTORY_UNVERIFIABLE`. Nessun esito di riconciliazione riabilita l'append tramite `submit_prepared()`.
+- Le prove Windows `spawn` coprono rollback dell'intento, crash dopo il suo commit, prima dell'append, durante il rollback dell'evento e dopo il commit dell'evento senza risposta. Due preparazioni con lo stesso UUID lasciano una sola riga. Payload o stati discordanti bloccano il percorso.
+- 67 test mirati superati in 53,43 s. Suite offline con 814 test superati in 264,25 s e 3 avvisi Pandas, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. Compilazione, controllo diff e whitespace superati. Gate confermati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`.
+- I due archivi hanno commit indipendenti. Gli hash locali verificano la coerenza interna. Provisioning, autenticazione broker, propagazione Live, acquisizione della history reale e recovery operativo restano aperti. La contabilizzazione Live resta invariata. Prossimo intervento minimo proposto. Provare la perdita del processo mentre registra l'esito della riconciliazione e verificarne il ricalcolo dopo riapertura.
+
+### V10 Step 14 — Riconciliazione offline del commit senza risposta — 21/11/2026
+
+- `MT5SessionAttestationStore.reconcile_event()` usa l'UUID originale dell'attestazione come event ID e confronta il payload canonico completo, incluso l'eventuale successore, dopo avere verificato schema, binding, sequenza, hash e riepilogo nello stesso snapshot SQLite.
+- Risposta persa significa esito sconosciuto fino alla riconciliazione. Gli esiti della lettura sono `VERIFIED_REGISTERED`, `NOT_REGISTERED`, `PAYLOAD_CONFLICT` e `HISTORY_UNVERIFIABLE`. L'assenza vale per lo snapshot verificato. L'append continua a rifiutare gli ID duplicati. La riconciliazione non riscrive eventi, genera ID o avvia retry.
+- Le prove Windows `spawn` confermano che revoca e sostituzione sopravvivono a un commit seguito da uscita senza risposta. Un rollback permette di ripresentare lo stesso ID. Due richieste concorrenti con lo stesso ID registrano un solo evento. Un lock o una storia corrotta impediscono di dichiarare l'assenza. Hash, riepilogo e stato di replay sono verificati dopo la riapertura.
+- 71 test mirati superati in 43,49 s. Suite offline con 798 test superati in 269,76 s e 3 avvisi Pandas, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. Compilazione, controllo diff e whitespace superati. I test della risposta persa gestiscono sia EOF sia la pipe chiusa segnalata da Windows.
+- Il risultato riguarda la storia sintetica locale. Provisioning, autenticazione broker, integrazione Live, history reale e recovery operativo restano aperti. Contabilizzazione Live invariata. Gate confermati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`.
+- Prossimo intervento minimo proposto. Verificare il recupero quando anche il chiamante si riavvia e deve ritrovare l'ID originale e il payload senza rigenerarli.
+
+### V10 Step 13 — Crash di processo e replay SQLite concorrente — 21/11/2026
+
+- Esteso `Tests/test_mt5_session_attestation_store.py` con sette casi multiprocesso Windows `spawn`, sincronizzati tramite pipe con timeout. L'iniezione dei guasti opera sulla connessione del solo processo di test e usa il percorso reale di append.
+- Crash prima dell'INSERT, dopo l'INSERT e dopo l'UPDATE di `history_head` prima del commit. In tutti e tre i casi la riapertura ritrova solo la storia precedente. Un nuovo append confermato conserva sequenza, conteggio, hash e binding.
+- In modalità SQLite `DELETE` con `busy_timeout=5000` ms, il replay durante una scrittura aperta legge la storia confermata. Dopo il commit e la riapertura rileva revoca o sostituzione. Due writer concorrenti registrano entrambi gli eventi in sequenza. Con un lock esclusivo oltre il timeout il writer restituisce `SQLITE_BUSY` e il replay restituisce `INCONSISTENT`. Alla riapertura la storia confermata resta integra.
+- 66 test mirati superati in 40,05 s. Suite offline con 793 test superati in 217,71 s e 3 avvisi Pandas, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall`, `git diff --check` e controllo whitespace superati. Nessuna correzione al codice di produzione.
+- Le prove coprono crash di processo e contesa su SQLite sintetico. Resistenza a perdita di alimentazione, crash hardware e riscrittura integrale dell'archivio non verificate. Restano aperti provisioning, autenticazione broker, propagazione Live, history reale, recovery operativo e contabilizzazione atomica Live.
+- Gate confermati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`. Prossimo intervento minimo proposto. Verificare offline la gestione di un commit riuscito quando il processo termina prima di comunicarne l'esito.
+
+### V10 Step 12 — Storia persistente delle attestazioni sintetiche — 21/11/2026
+
+- Archivio SQLite temporaneo dedicato a un binding Step 10. `session_events` conserva gli eventi sintetici in ordine di inserimento, con UUID univoci, timestamp UTC, eventuale sessione successiva e hash concatenati. `history_head` conserva binding, conteggio e hash finale. Una transazione registra insieme evento e riepilogo. I trigger bloccano UPDATE, DELETE e REPLACE degli eventi.
+- Il replay controlla schema, binding, sequenza, hash e riepilogo prima di applicare le regole Step 11. I test confermano il blocco dopo riapertura per revoca e sostituzione, anche in presenza di attestazioni successive. Corruzione e troncamento rilevabili bloccano il replay.
+- Gli hash descrivono coerenza interna. La completezza rispetto a eventi esterni e la resistenza alla riscrittura integrale dell'archivio non sono dimostrate. Provisioning reale, autenticazione broker, propagazione Live, history reale e recovery operativo restano aperti. La contabilizzazione Live resta invariata.
+- 59 test mirati superati. Suite offline con 786 test superati e 3 avvisi Pandas, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. Compilazione, `git diff --check` e whitespace superati. Gate confermati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`.
+- Prossimo intervento minimo proposto. Verificare offline con processi separati l'interruzione durante l'append e il replay concorrente.
+
+### V10 Step 11 — Attestazione offline della sessione — 21/11/2026
+
+- `Core/mt5_session_attestation.py` valuta fixture immutabili con origine esplicita `SYNTHETIC_FIXTURE` rispetto al binding Step 10 e al contesto Step 9. Solo `SYNTHETIC_MATCH` indica coerenza strutturale. La verifica broker resta `NOT_VERIFIED`.
+- Tempi UTC espliciti, acquisizione già avvenuta e intervallo [valid_from, valid_until). Assenza, mismatch, duplicati e conflitti bloccano il controllo. Revoca e sostituzione prevalgono sulle dichiarazioni successive nella storia fornita. Il chiamante deve fornire l'intera storia del binding a ogni valutazione.
+- Test mirati 69 passati in 0,79 s. Suite offline 769 passati in 125,57 s con 3 avvisi Pandas, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. Compilazione e controllo diff superati. Gate DEMO e trading EA disabilitati.
+- Restano aperti attestazione broker reale, provisioning, propagazione Live, acquisizione della history reale e recovery operativo. La contabilizzazione Live resta invariata. Prossimo passo proposto: verificare offline la conservazione di revoche e sostituzioni dopo riapertura di un archivio sintetico.
+
+### Journal MT5 V10 — Step 10 binding sintetico scope e sessione — 21/11/2026
+
+- Aggiunti `Core/mt5_account_scope_binding.py` e `Tests/test_mt5_account_scope_binding.py`. Il binding immutabile usa il contesto Step 9 e un UUID canonico non nullo di sessione attesa fornito esplicitamente. Scope e identificativo di sessione sono campi distinti, senza generazione automatica o fallback.
+- Il controllo confronta esattamente scope, server e session ID. Una modalità dichiarata dal contesto deve essere presente e coincidere nella sessione sintetica. Se il contesto non dichiara una modalità, il confronto non la richiede e non la verifica. Sessioni mancanti, oggetti estranei al contratto o dati incompleti o discordanti producono `BLOCKED` con codici diagnostici. I campi malformati sono respinti alla costruzione.
+- `SYNTHETIC_MATCH` attesta coerenza strutturale dei dati dichiarati e mantiene `broker_session_verification=NOT_VERIFIED`. La serializzazione usa campi espliciti. Nessun workflow o stato protetto è prodotto dal binding.
+- Test mirati **114 passati in 19.34 s**. Suite offline **747 passati in 146.58 s**, con 3 avvisi Pandas ed esclusione di `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall`, `git diff --check` e whitespace sui file nuovi superati.
+- Gate verificati con `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`. Nessuna connessione MT5 o invio ordini. Restano aperti provisioning reale, autenticazione broker, propagazione Live, acquisizione della history reale e recovery operativo. La contabilizzazione Live resta invariata.
+- Prossimo intervento minimo proposto: specificare e provare offline quali attestazioni indipendenti servono per associare uno scope assegnato a una sessione e come rilevare cambi o scadenze di sessione.
+
+### Journal MT5 V10 — Step 9 contesto conto offline — 21/11/2026
+
+- Aggiunti `Core/mt5_account_context.py` e `Tests/test_mt5_account_context.py`. Il contesto immutabile richiede UUID canonico non nullo fornito dal chiamante, server, simbolo Phoenix, simbolo broker e magic intero non negativo. Riusa i validatori dello Step 7 e conserva entrambi i simboli esattamente come forniti.
+- `require_matching_identity()` blocca identità incomplete o ambigue e divergenze su scope, server, simbolo broker o magic. Solo dopo il confronto `to_journal_identity()` prepara i campi tramite lo Step 8, mantenendo la chiave V10 scope/server/position identifier. La serializzazione espone solo i campi del contratto e gli stati di verifica.
+- Lo scope ha validità strutturale. Provisioning reale e autenticazione della sessione broker restano da implementare. Netting o hedging sono dichiarazioni facoltative e non verificate. Propagazione Live, acquisizione della history reale e recovery operativo restano aperti. Workflow operativi e contabilizzazione Live non modificati.
+- Test mirati **138 passati in 18.65 s**. Suite offline **727 passati in 121.44 s**, con 3 avvisi Pandas ed esclusione esplicita di `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall`, `git diff --check` e controllo whitespace sui nuovi file superati.
+- Verificati `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`. Nessuna connessione MT5 o invio ordini. Prossimo intervento minimo proposto: definire e testare offline il contratto di provisioning esplicito e di associazione dello scope a una sessione broker, usando sessioni sintetiche.
+
+### Journal MT5 V10 — Step 8 adattatore offline identità e journal — 21/11/2026
+
+- Aggiunti `Core/mt5_identity_journal_adapter.py` e `Tests/test_mt5_identity_journal_adapter.py`. `to_journal_identity()` accetta un'identità Step 7 completa e il simbolo Phoenix esplicito. Valida i due simboli come token V10 e conserva il simbolo MT5 esatto in `broker_symbol`. L'associazione tra i simboli è fornita dal chiamante.
+- L'output contiene solo i campi d'identità di `create_workflow()`. La chiave rimane scope, server e position identifier. Gli ID diventano stringhe decimali esatte, i ticket facoltativi assenti restano `None` e magic rimane un intero rappresentabile nella colonna SQLite. Volume iniziale e timestamp di creazione restano input separati.
+- La prova con journal V10 in memoria ha verificato persistenza esatta, compatibilità della chiave con il verificatore Step 3 e stati `OPEN`, `NOT_READY`, `NOT_VALIDATED`, con evento `SYNTHETIC_UNVERIFIED`. L'adattatore effettua solo la conversione e non attesta autenticità o esistenza della posizione.
+- Test mirati **111 passati in 21.71 s**. Suite offline **700 passati in 119.94 s**, con 3 avvisi Pandas ed esclusione esplicita di `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall`, `git diff --check` e controllo whitespace dei file nuovi superati.
+- Verificati `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None` e `InpEnableTrading=false`. Nessuna connessione MT5, ordine o modifica all'esecuzione e alla contabilizzazione Live.
+- Restano aperti provisioning dello scope del conto, propagazione dell'identità a Live, acquisizione e autenticazione della history reale e recovery operativo. Prossimo intervento minimo proposto: definire come un contesto esplicito e verificabile fornirà scope, server e simbolo Phoenix, con prove offline su dati assenti o discordanti.
+
+### Journal MT5 V10 — Step 7 contratto identità posizione — 21/11/2026
+
+- Aggiunti `Core/mt5_position_identity.py` e test offline. Il dataclass frozen valida i domini separati e serializza esclusivamente una allowlist. `COMPLETE`/`INCOMPLETE`/`AMBIGUOUS` descrivono la struttura; non attestano autenticità né presenza broker.
+- La chiave stabile è `(account_scope_id, server_id, position_identifier)`. Scope UUID, server, simbolo MT5 e magic sono richiesti esplicitamente per un'identità operativamente completa insieme al position ticket; order/deal ticket sono facoltativi. ID mancanti non vengono generati; ID malformati sono rifiutati. Position ticket e identifier non sono intercambiabili e il simbolo non definisce l'identità.
+- `from_resolution()` accetta il risultato Step 6 per struttura, senza importare broker/MT5, e richiede scope/server/symbol/magic forniti dal chiamante. Stati `UNRESOLVED` e `AMBIGUOUS` non vengono promossi.
+- Compatibilità con V10 solo contrattuale: la chiave coincide, ma un adattatore futuro dovrà convertire gli ID interi nel testo canonico accettato dallo storage e fornire separatamente il simbolo Phoenix canonico e il `broker_symbol`; il modello non inferisce l'alias. Il journal rende position ticket e magic opzionali, mentre il nuovo modello li richiede per stato `COMPLETE`.
+- Il Live resta invariato e non conserva position identifier, account scope o server ID; salva già position/order/deal ticket, symbol MT5, volume e magic. Nessuna propagazione o connessione col journal/verifier/adapter in questa fase.
+- Test mirati: **64 passed in 0.84s**. Suite sicura: **678 passed, 3 warning Pandas in 121.92s**, esclusi esplicitamente `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall`, `git diff --check` e whitespace dei nuovi file: PASS; avvisi Git LF/CRLF su modifiche locali preesistenti.
+- Gate verificati chiusi: `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None`, `InpEnableTrading=false`. Nessuna chiamata MT5 o ordine; nessuno staging/commit/push.
+- Prossimo intervento minimo: testare in isolamento la trasformazione fra `PositionResolution` e `MT5PositionIdentity` con contesto esplicito e conversione di schema V10, senza collegarla ancora al motore Live. Account scope runtime, history reale autenticata, recovery e accounting rimangono aperti.
+
+### Journal MT5 V10 — Step 6 resolver identità posizione — 21/11/2026
+
+- `MT5Broker._resolve_position_ticket()` ora interroga `history_deals_get(ticket=order_ticket)` secondo la semantica documentata dell’API, seleziona il deal per il distinto deal ticket e risolve la posizione solo con l’esatta uguaglianza `deal.position_id` / `position.identifier`. Il position ticket corrente è riportato separatamente. Riferimenti: [history_deals_get](https://www.mql5.com/en/docs/python_metatrader5/mt5historydealsget_py), [proprietà posizione MT5](https://www.mql5.com/en/docs/constants/tradingconstants/positionproperties).
+- Il resolver restituisce un esito interno strutturato. History nulla/vuota/non valida, ticket mancanti, deal non trovato/duplicato, order mismatch, identifier mancante, identity discordante e posizioni mancanti/duplicate/malformate restano `UNRESOLVED` o `AMBIGUOUS`. Niente fallback per simbolo/ticket, retry o invio ordini.
+- `MT5Broker.execute()` conserva il formato pubblico esistente e non espone nuovi campi. Se il broker segnala l’esecuzione ma la posizione non viene identificata, resta possibile il risultato storico con `success=True` e `position_ticket=0`; non è stato modificato il percorso operativo Live.
+- Test mock mirati (resolver, chiusure e risk gate): **92 passed in 0.97s**. Suite sicura: **634 passed, 3 warning Pandas in 125.05s**, con `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py` esclusi esplicitamente. `compileall` mirato e `git diff --check`: PASS; Git continua a segnalare avvisi LF/CRLF su file locali preesistenti. La suite è stata rieseguita con `TEMP`/`TMP` isolati perché il journal richiede database di test sotto la radice temporanea OS.
+- Gate riletti: `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None`, `InpEnableTrading=false`. Tutti i test sono mock/offline; nessuna connessione MT5 né ordine.
+- Restano da fare: acquisizione history MT5 reale con controllo copertura/account/server, propagazione di `position_identifier` nel risultato d’apertura e nello stato Live, intent/recovery tramite journal V10 e accounting idempotente. Il fix del resolver non dimostra autenticità o completezza broker e non completa la sincronizzazione.
+
+### Journal MT5 V10 — adattatore offline history/posizioni — 21/11/2026
+
+- Aggiunti `Core/mt5_history_evidence_adapter.py` e relativi test. Il modulo converte snapshot MT5-shaped forniti come fixture in input al verificatore offline V10 Step 3; non legge terminale, broker, database, journal o stato operativo.
+- Mantiene distinti position identifier, position ticket, order ticket e deal ticket. Verifica identità scope/server, semantica `OUT`, volumi con `Decimal`, timestamp UTC e copertura temporale esplicita. Assenza posizione, history incompleta, ticket/volume/time ambigui e mismatch mantengono l'esito fail-closed; il simbolo non è una chiave d'identità e `request_id` non è dedotto.
+- I digest SHA-256 prodotti sono solo hash di contenuto. Nessun esito adatta o promuove chiusura broker, accounting o validazione economica; `CONSISTENT_FULL` resta solo coerenza strutturale dei dati ricevuti. Nessuna integrazione con Live o con la macchina a stati.
+- Test mirati adapter + verificatore: **73 passed in 0.64s**. Suite sicura: **617 passed, 3 warning Pandas in 130.89s**, con i due test vietati esclusi esplicitamente. `compileall` e `git diff --check`: PASS; avvisi LF/CRLF solo su file preesistenti modificati.
+- Gate verificati chiusi (`MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None`, `InpEnableTrading=false`). Nessuna connessione MT5 né ordine. Acquisizione/autenticazione di history reale, accounting e recovery Live restano da implementare e verificare.
+
+### Journal MT5 V10 — verificatore offline delle evidenze deal — 21/11/2026
+
+- Aggiunti un verificatore puro offline e test sintetici. Controlla identità composta da scope/server/position identifier e `close_id`; position/order/deal ticket rimangono domini distinti e non sono usati come fallback. Il simbolo è solo un controllo supplementare, non una chiave univoca.
+- `request_id` non è rappresentato nelle righe deal del contratto V10: il risultato dichiara la correlazione non verificabile invece di dedurla. I volumi sono sommati con `Decimal`; deal identici vengono deduplicati, duplicati divergenti e mismatch di residuo sono conflitti. Solo `OUT` è supportato; reversal, `INOUT`, `OUT_BY`, `IN` e semantiche sconosciute sono rifiutate.
+- Gli esiti descrivono soltanto coerenza: incompleta, parziale coerente, completa coerente, conflittuale o semantica non supportata. Anche `CONSISTENT_FULL` mantiene autenticità offline non verificata e non può promuovere chiusura, accounting o validazione economica.
+- Test mirati: **37 passed in 0.45s**. Suite sicura: **581 passed, 3 warning Pandas in 120.60s**, esclusi esplicitamente i due test vietati. `compileall`, `git diff --check` e whitespace dei nuovi file: PASS.
+- La history MT5 reale, autenticità broker, integrazione Live, contabilizzazione e recovery operativo restano fuori da questo passo. Nessuna connessione o ordine MT5.
+
+### Journal MT5 V10 — macchina a stati offline — 21/11/2026
+
+- Aggiunto `Core/mt5_close_state_machine.py`, servizio isolato sul journal V10. Non importa né istanzia componenti MT5/Live e non tocca PortfolioManager o TradingGuard. Gli assi workflow, accounting ed economico restano separati.
+- Sono disponibili le transizioni conservative OPEN→INTENT_DURABLE→DISPATCHING→SUBMISSION_UNKNOWN/ BROKER_ACKNOWLEDGED→RECONCILIATION_REQUIRED→MANUAL_REVIEW_REQUIRED secondo la matrice implementata. Revisioni e idempotency key sono delegate alle API transazionali V10. Replay uguali non duplicano; conflitti di revisione, duplicati divergenti e mismatch scope/server persistono `MANUAL_REVIEW_REQUIRED` con l'identità registrata.
+- Nessun retry automatico da invio incerto. L'acknowledgment broker non equivale a chiusura; ticket assente senza deal conduce solo a riconciliazione; deal sintetici non provano chiusura. `PARTIALLY_CLOSED`, `BROKER_CLOSED_VERIFIED`, `COMMITTED` e `VALIDATED` restano irraggiungibili.
+- Test mirati journal/macchina: **68 passed in 31.52s**. Suite sicura: **544 passed, 3 warning Pandas in 151.41s**, con `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py` esclusi esplicitamente. `compileall` e `git diff --check`: PASS.
+- Questa macchina è utilizzabile solo con il journal offline isolato. Non è integrata con il motore Live e non implementa il recovery operativo, il provisioning degli account scope, l'acquisizione dei deal reali, la contabilizzazione Live o il PnL realizzato verificato. Nessun ordine né collegamento MT5.
+
+### Journal MT5 V10 — schema e persistenza isolata — 21/11/2026
+
+- Completata e verificata l'evoluzione isolata V9→V10 di `Database/mt5_close_journal.py`: migrazione additiva/transazionale, proiezioni separate workflow/accounting/economic, revisione anti-lost-update, asse eventi e hash-chain continuata dagli eventi storici. I record V9 e i relativi hash non sono riscritti.
+- Gli stati economici non verificati restano fail-closed: i valori accounting V9 sono preservati separatamente e mappati a `NOT_READY`; vecchi stati che implicavano chiusura/accounting conclusi sono portati a `MANUAL_REVIEW_REQUIRED`. Le API non possono impostare `BROKER_CLOSED_VERIFIED`, `COMMITTED` o `VALIDATED`; fixture e deal sintetici restano `SYNTHETIC_UNVERIFIED`.
+- Test mirati journal: **45 passed in 20.70s**. Suite sicura: **521 passed, 3 warning Pandas in 118.91s**, escludendo `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `Tests/test_release_bundle.py::test_real_release_bundle_runs_dashboard_from_extracted_copy`: **1 passed in 3.42s**. `compileall` mirato e `git diff --check`: PASS; solo avvisi LF/CRLF Git su file preesistenti.
+- Gate ricontrollati: `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None`, `InpEnableTrading=false`. Nessuna connessione MT5 o ordine; nessuno staging/commit/push.
+- Questo checkpoint copre solo schema e persistenza del journal isolato. Macchina a stati dedicata, integrazione Live, prove da deal reali, accounting definitivo, validazione economica e recupero durevole operativo restano aperti; nessuna migrazione è stata applicata a database operativi.
+
+### Coerenza dei crediti di finanziamento — 20/11/2026
+
+- `EconomicModelV1` ammette finanziamento firmato: positivo per addebiti, negativo per crediti; il netto sottrae il finanziamento. `StrategyValidator` è stato corretto per accettare crediti negativi solo con provenienza verificata e non vuota, stato del trade `VALIDATED` e riconciliazione economica coerente.
+- Spread, commissioni e slippage restano non negativi; il validatore richiede evidenze verificate per ciascuna componente costo. Mancanze, valori non finiti, provenienza assente/non verificata o ledger non riconciliato continuano a bloccare la validazione. La policy OOS assente continua a bloccare la promozione.
+- Test mirati: **28 passed in 9.36s**. Suite sicura: **443 passed, 3 warning Pandas in 98.91s**, con i due test MT5 vietati esclusi. `compileall` mirato e `git diff --check`: PASS. Gate Python e default EA verificati chiusi; nessuna connessione MT5 né ordini.
+
+- `MT5Provider` pubblica le specifiche correnti di `symbol_info` come metadati separati dalle barre (`DataFrame.attrs`), con timestamp UTC e `historical_terms_verified=False`; se le specifiche non sono disponibili non le inferisce. Test provider: **18 passed in 2.43s**.
+- I campi economici netti di `BacktestEngine` sono `None` finché spread, commissioni, slippage, finanziamento, unità e conversioni non sono applicati e verificabili; i numeri lordi sono nominati `*_before_costs`, inclusi conteggi win/loss, e l'unità drawdown è marcata non verificata. Dashboard, PDF e report PerformanceAnalytics dicono “PnL registrato (costi non verificati)”. Test mirati analytics/backtest/dashboard/report: **21 passed, 3 warning in 41.28s**.
+- Suite completa rieseguita sul worktree corrente da `.venv_lock_independent_20261119`: **365 passed, 3 warning in 72.50s**, nessuno skip. I warning sono Pandas nello smoke dashboard. `compileall` mirato e `git diff --check`: PASS; Git segnala solo la conversione LF/CRLF.
+- `Core/economic_model.py` introduce `EconomicModelV1` come valutatore isolato per trade chiusi: PnL aritmetico, gross monetario, spread, commissioni, slippage, financing e conversioni FX per timestamp, con evidenza/provenienza. `Decimal`, nessun arrotondamento; costo o termine mancante/non verificato produce importo `None` e stato `NOT_VALIDATED`. Convenzioni e formule sono esplicite nel risultato. Non collegato al backtest/runtime, non contiene parametri TenTrade. Test dedicati: **24 passed in 0.51s**; suite sicura escludendo esplicitamente `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`: **387 passed, 3 warning in 61.01s**, nessuno skip. `compileall` e `git diff --check`: PASS.
+- Gate verificati: `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, `STRATEGY_VALIDATION_POLICY=None`, EA `InpEnableTrading=false`. Test e staging con mock/fixture; nessuna connessione MT5 e nessun ordine.
+- Bundle candidato più recente: `.release_artifacts/phoenix-ai-0.0.1-candidate-sequential-scope-20261120.zip`, 128 sorgenti, SHA-256 `e50e0577928f59809ed1174358e97fee3fe716b67d561e71df6c278d38884b2c`; manifest/hash validi, nessuna credenziale operativa/database/log/backup. Smoke sull'archivio esatto: HTTP 200 e CTRL+BREAK/exit 0.
+- La versione 1.0 resta aperta. Il backtest produce ancora PnL lordo senza costi; size/unità, profilo commissionale, slippage, finanziamento e protocollo/soglie OOS approvati non sono sufficienti per validare i risultati. Sono inoltre da identificare il target di cutover e da provare lì il rollback applicativo end-to-end.
+- Requisito chiarito dall'utente il 20/11: un solo trade alla volta, riselezionando autonomamente il simbolo migliore dopo ogni chiusura confermata. `LiveTradingEngine` ora accetta il selettore Core e ruota solo dopo chiusura confermata; conserva il timestamp dell'ultima candela per simbolo e si sospende se MT5 espone più posizioni Phoenix inattese. Test mirati: **37 passed in 2.53s**; suite completa: **365 passed, 3 warning in 71.82s**, nessuno skip. `compileall` mirato e `git diff --check`: PASS. Il gate non è stato aperto e non è stato eseguito un forward test.
+- Bundle candidato `.release_artifacts/phoenix-ai-0.0.1-candidate-sequential-scope-20261120.zip`: 128 sorgenti, SHA-256 `e50e0577928f59809ed1174358e97fee3fe716b67d561e71df6c278d38884b2c`; manifest/esclusioni/gate e smoke dell'archivio esatto verificati, HTTP 200 e CTRL+BREAK/exit 0.
+- L'utente non conosce il profilo TenTrade né i parametri OOS. La pagina pubblica ufficiale consultata il 20/11 elenca profili e condizioni differenti (tra cui PRO senza commissione ed ECN con commissione per lotto); non identifica il conto DEMO dell'utente e non fornisce una serie storica per simbolo, quindi non è stata usata come configurazione del modello. [Confronto conti TenTrade](https://tentrade.com/en/trade/brokerage-accounts/online-trading/).
+
+## Stato di chiusura — 19/11/2026
+
+- Ultima suite completa: **349 passed, 3 warning Pandas in 51.79s**, nessuno skip, nel venv isolato Windows/Python 3.14.6. Il test del launcher Windows è passato nella ripetizione completa e isolatamente dopo un timeout intermittente. `git diff --check` passa.
+- Il programma è stato verificato in MT5 DEMO in sola lettura per due cicli; non è stata avviata una nuova sessione in questo checkpoint. Gate Python e EA restano disabilitati.
+- Restano necessari: approvazione esplicita del protocollo economico OOS (periodi, costi/slippage, baseline e soglie), identificazione dell'ambiente target per il cutover e prova end-to-end del rollback applicativo. Non dichiarare la 1.0 completata finché questi punti non sono verificati.
+- Audit OOS: il percorso `CoreSystem.run_backtest()`/`ExecutionReport` non applica spread, commissioni e slippage al PnL; `RiskPositionSize` non usa contratto e valuta conto, diversamente dal sizing MT5. Il validatore controlla solo i flag e i nomi dichiarati nel contesto. Implementare e testare il modello economico per simbolo prima di eseguire una valutazione OOS.
+- Specifiche MT5 DEMO read-only: spread corrente acquisito per tutti i 5 simboli approvati; commissione assente da `symbol_info`. Il probe dei tick storici EURUSD non ha completato per timeout IPC, quindi lo spread corrente non può essere usato come costo storico verificato.
+- Il provider MT5 ora conserva/valida `SpreadPoints` e supporta intervalli UTC espliciti tramite `copy_rates_range`; test provider **14 passed in 1.23s**. La serie reale MT5 non è stata acquisita per timeout IPC.
+- Builder bundle `Scripts/build_release_bundle.py`: pacchetto sorgente allowlist riproducibile, manifest SHA-256 e rifiuto overwrite; test **5 passed in 3.23s**, inclusa dashboard dal bundle estratto e verifica dei gate nel bundle. Artefatto candidato 0.0.1 (128 file), SHA-256 `9ba4b30b1ca27a301252aa490850508717e120ce0cc5efdf7b0bf87cd1815295`, salvato sotto `.release_artifacts/`; non è rilascio 1.0 né cutover. Suite completa aggiornata: **349 passed, 3 warning in 51.79s**.
+
+## Progresso installazione riproducibile — 19/11/2026
+
+- Il lock Windows/Python 3.14.6 è stato installato in un venv indipendente nuovo. Le 50 distribuzioni coincidono con `pip freeze`; `pip check` passa.
+- Suite completa dal venv nuovo dopo registro persistente Strategy Discovery: **335 passed, 3 warning Pandas in 82.64s**. L’installazione riproducibile è verificata; cutover, rollback applicativo e arresto del wrapper di deployment restano aperti.
+- Runbook staging/cutover/rollback: `Docs/RELEASE_DEPLOYMENT_ROLLBACK.md`. Il protocollo OOS resta bloccato in attesa di approvazione dei valori economici.
+
+## Esposizione runtime in valuta conto — 18/11/2026
+
+- Dashboard: aggiunta una stima di esposizione lorda/netta in valuta conto derivata dal profitto per tick MT5; la UI la distingue come stima e mantiene l’aggregato per valuta nativa separato.
+- Lettura fail-closed: valuta conto mista, valori mancanti o importi non finiti restituiscono N/D. Il nuovo test inserisce `inf` direttamente nel DB per coprire dati non passati dalla validazione di scrittura.
+- Test mirati runtime/dashboard/broker/UI: **33 passed, 3 warning Pandas in 13.12s**. Suite completa `Tests`: **314 passed, 3 warning Pandas in 17.50s**, senza skip.
+- AppTest verifica su fixture la metrica di esposizione lorda/netta e la dicitura “stima”. Prove con mock/DB temporanei; nessuna connessione MT5 né invio ordine in questo checkpoint. È stato aggiunto `requirements-test-lock-win-py314.txt` con 50 versioni effettivamente installate e confrontate con il venv candidato; un secondo bootstrap pulito dal lock resta da verificare. Gate Python e EA restano disabilitati. Il monitor DEMO preesistente non è stato riavviato per questa modifica.
+
+- Test DB mirati idempotenza/backup/restore: **9 passed in 3.64s**; il test nuovo verifica l’INSERT legacy e la proiezione `SELECT *` attraverso la migrazione V8. Compatibilità SQLite parziale verificata, rollback dell’applicazione non ancora provato.
+- Audit release: il codice espone `VERSION = "0.0.1"` e non contiene un manifesto di packaging Python. Il numero non viene presentato come 1.0 finché i criteri OOS/cutover non sono chiusi; creazione del pacchetto e rollback restano verifiche di rilascio.
+- La suite dal bundle sorgente segreto-free aveva rivelato un test pytest con effetto collaterale che importava credenziali alla raccolta. Il test è stato convertito a mock; suite intera passata nel worktree (**314 passed, 3 warning in 17.50s**) e nel bundle estratto senza credenziali (**314 passed, 3 warning in 21.56s**). Nessuna connessione né ordine.
+- Probe rollback DB su file temporaneo: il `DatabaseManager` del commit base ha letto lo schema V8 e inserito una riga col vecchio writer; il manager corrente ha riaperto il file, preservato l’ID precedente e verificato `integrity_check=ok`. Compatibilità del layer database PASS; il rollback applicativo/cutover resta aperto.
+- Smoke server dalla staging del bundle segreto-free: archivi sintetici BACKTEST/PAPER, HTTP locale **200**. L’arresto via console non ha terminato il processo entro timeout; è stato fermato esplicitamente e il listener è cessato. Avvio applicativo verificato, arresto pulito e cutover restano da completare.
+- Ripetuto con watcher Streamlit disattivato: stesso HTTP 200 e stesso mancato exit del processo dopo Ctrl+C. I processi e le porte di staging risultano ora terminati; la causa non è stata isolata.
+- Verificato anche il path interno `Server.stop()` del bootstrap Streamlit dopo un HTTP 200: shutdown runtime, messaggio `Stopping...` e ritorno bootstrap exit 0; listener e processi staging assenti al controllo finale. Il lifecycle interno è PASS; il Ctrl+C del wrapper PowerShell non è stato verificato.
+
+## Verifica provider MT5 — 17/11/2026
+
+- `MT5Provider` determina la base temporale (UTC o orario server `Europe/Nicosia`) solo quando una delle due interpretazioni del tick corrente è univocamente fresca entro cinque minuti; ambiguità e dati obsoleti bloccano la risposta.
+- Il provider rifiuta quote bid/ask incrociate (`ask < bid`) invece di restituire il bid come ripiego.
+- Test provider mirati: **10 passed in 1.21s**. La UI abbrevia l’archivio alla modalità selezionata; la curva equity include il capitale iniziale quando esistono trade, senza disegnare un grafico su archivio vuoto. Test dati dashboard: **9 passed in 0.98s**; AppTest smoke: **1 passed, 2 warning Pandas in 4.18s**.
+- Suite completa `Tests` dopo le correzioni UI/provider/equity: **285 passed, 2 warning Pandas in 13.84s** nell’ambiente dashboard; **284 passed, 1 skipped in 8.83s** nell’ambiente isolato.
+- La verifica è simulata: nessun collegamento MT5 né ordine. Questo risultato non valida la qualità dei dati live, il fuso del server o la redditività.
+- QA visiva dashboard completata su fixture locali: BACKTEST e PAPER, gate DEMO, tabella storica e ricerca verificati; metric “Archivio” abbreviata al profilo dopo aver rilevato la troncatura del filename. Server e fixture arrestati/rimossi. Il test dati verifica ora una curva a due punti per un singolo trade e conserva il caso senza trade vuoto.
+
+## Installazione pulita — 17/11/2026
+
+- Venv nuovo da `requirements-test.txt`: installazione completata; `pip check` PASS; suite `Tests` **284 passed, 1 skipped in 10.86s**. Lo skip è l’AppTest opzionale perché Streamlit non è incluso nel manifest di test.
+- Venv separato da `requirements-dashboard.txt`: installazione completata; `pip check` PASS; import di Pandas 3.1.0, Streamlit 1.66.1, ReportPDF e servizi dashboard PASS.
+- I manifesti test e dashboard sono profili distinti e verificati separatamente. L’AppTest con Streamlit è passato nell’ambiente dashboard completo; installazione e cutover di un unico pacchetto applicativo restano da documentare.
+- Aggiornamento 17/11/2026: aggiunto `requirements-release.txt` come profilo runtime combinato; `requirements-dashboard.txt` include le dipendenze core e `requirements-test.txt` installa il medesimo runtime più pytest. Venv nuovo da `requirements-test.txt`: `pip check` PASS e suite completa **285 passed, 2 warning Pandas in 12.97s**, senza skip. L’installazione pulita combinata è verificata; il deploy/cutover resta distinto.
+- Riesecuzione suite completa 17/11/2026 nel venv candidato combinato `.venv_release_candidate_20261117`: **285 passed, 2 warning Pandas in 62.30s**, senza skip. Restano da validare deploy/cutover applicativo e rollback.
+- PerformanceAnalytics passa al generatore PDF il contesto realmente presente nel DB; simboli e periodo sono ricavati solo da valori validi, mentre modalità e limiti non memorizzati restano esplicitamente indisponibili. Test mirati **8 passed** e suite completa **288 passed, 2 warning Pandas in 9.27s**. Restano QA visuale dei report rappresentativi e verifiche dei diversi percorsi di export.
+- QA visuale 18/11 su PDF A4 generato con fixture sintetica: una pagina leggibile, senza tagli o sovrapposizioni. Test mirati **17 passed**; suite completa **288 passed, 2 warning Pandas in 9.88s**. QA multi-pagina/casi lunghi e verifica dei diversi percorsi di export restano aperti.
+- Verifica multi-pagina 18/11: il fixture sintetico da 3 pagine ha rivelato una continuazione di campo isolata a inizio pagina; paginazione corretta per mantenere insieme ciascun campo wrapped e test di regressione aggiunto. Tutte le pagine renderizzate e ispezionate dopo la correzione; test PDF **5 passed**, suite completa **289 passed, 2 warning Pandas in 13.49s**. Restano export end-to-end con esempi rappresentativi e verifica dei percorsi applicativi.
+- Export dashboard 18/11: il nuovo `render_dashboard_report` ammette solo archivio BACKTEST/PAPER coerente e produce un PDF dal DB fixture; LIVE, DEMO e mismatch vengono rifiutati. Test mirati **6 passed, 2 warning in 4.38s**; suite completa **294 passed, 2 warning Pandas in 8.86s**. Restano download browser reale, report PerformanceAnalytics end-to-end, fonte persistente posizioni/rischio e QA visuale browser.
+- Restore integration 18/11: backup SQLite ripristinato in un percorso temporaneo `clean-install/data`; dashboard lo apre in sola lettura e restituisce le metriche attese, `integrity_check=ok`. Test mirati DB/restore/dashboard **13 passed in 3.54s**. Questo non prova il cutover di produzione né un restore da database operativo.
+- Suite completa successiva all’integrazione restore: **295 passed, 2 warning Pandas in 10.58s**, senza skip.
+- Verifica dati MT5 DEMO read-only 18/11: prima risposta BTC H4 stale rifiutata; i timestamp grezzi successivi sono risultati aggiornati. Ripetizione completa con `MT5Provider`: tutti i cinque simboli hanno 30 barre H4 valide fino alle 06:00 UTC, 10 barre D1 valide fino al 17/11 22:00 UTC e tick disponibile. Gate DEMO verificato, saldo/login/password non letti né stampati, nessun ordine. La continuità del feed deve essere monitorata: il rifiuto stale resta attivo.
+
+## Verifiche successive — 17/11/2026
+
+- Corretto il percorso di apertura quando `MT5Broker` è iniettato direttamente: il ticket top-level restituito dal broker è mantenuto e un ticket mancante/zero blocca la registrazione della posizione.
+- Test mirati chiusure MT5: **17 passed in 7.49s**. Suite completa nell’ambiente dashboard: **277 passed, 2 warning Pandas in 130.61s**.
+- Verifica in ambiente isolato installato dai manifesti di test: **276 passed, 1 skipped in 14.63s**; lo skip è AppTest opzionale per Streamlit non presente in quell’ambiente. `pip check`: PASS.
+- `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`; nessuna connessione MT5 né ordine in queste verifiche. I test non certificano qualità economica o prontezza LIVE.
+- La dashboard ora descrive correttamente la cache (nessuna promessa di refresh automatico) e distingue l’ultima chiusura dal timestamp di aggiornamento. Smoke AppTest: **1 passed**; suite allora aggiornata: **277 passed, 2 warning Pandas in 11.77s**.
+- `DatabaseManager.save_trade` restituisce `False` solo per un duplicato del `trade_id`; altri errori di integrità sono propagati. Test DB mirati: **4 passed**; suite dashboard dopo la modifica: **278 passed, 2 warning in 19.97s**. Ultima suite isolata `requirements-test.txt`: **277 passed, 1 skipped in 18.24s** (AppTest opzionale senza Streamlit); `pip check`: PASS.
+- MT5 read-only, su autorizzazione utente: connessione e conto DEMO confermati, `terminal.trade_allowed=False`, gate applicativo `False`; tre barre H4 restituite per ciascuno dei cinque simboli. Gli epoch grezzi risultano arretrati per GBPUSD/USDJPY (05/11) e XAUUSD (06/11); l’offset per gli orari recenti resta da riconciliare. Tentativo di validazione tramite `MT5Provider` non concluso entro 30s e arrestato; nessun esito end-to-end attribuito. Nessuna posizione interrogata, nessun ordine.
+- Per evitare blocchi indefiniti, `MT5Provider.connect()` usa un timeout esplicito di 10s, gestisce eccezioni e resta non inizializzato su timeout; test mirati: **8 passed**. Due verifiche reali limitate, con e senza percorso terminale esplicito, hanno fallito con `(-10005, IPC timeout)`; nessuna lettura account/storico successiva. Suite dashboard: **280 passed, 2 warning in 20.11s**; suite isolata: **279 passed, 1 skipped in 6.38s**. La connessione end-to-end resta aperta.
+- Applicato lo stesso limite a `MT5Broker.connect()`; la modalità terminale esistente non inoltra login, password o server. Test broker/provider: **17 passed**. Verifica reale con terminale esistente: `False`, `(-10005, IPC timeout)` dopo 10s, nessuna query account e nessun ordine. Suite dashboard: **282 passed, 2 warning in 8.87s**; suite isolata: **281 passed, 1 skipped in 5.60s**. MT5 E2E resta da validare quando l’IPC risponde.
+- La QA visuale menzionata in checkpoint precedenti è stata chiusa il 17/11/2026 con il controllo browser su fixture locali; il tentativo precedente su porta 8765 resta una verifica storica non conclusa.
+
+## Avanzamento verificato — 05/11/2026
+
+- La dashboard ricostruisce equity, drawdown e periodo in ordine di chiusura (`close_time`, con `id` come spareggio); il test regressione verifica un archivio in cui gli ID non seguono l’ordine temporale.
+- Test mirati dashboard: **9 passed, 1 skipped in 4.63s**. I test PDF/ReportService verificano anche il passaggio dei metadati: **5 passed in 0.26s**. Suite completa `Tests`: **248 passed, 1 skipped in 4.98s**. `compileall` mirato e `git diff --check`: PASS.
+- Test DB backup/restore e idempotenza: **6 passed in 3.21s**; `pip check` negli ambienti core e dashboard esistenti: PASS. L’installazione pulita rimane aperta.
+- `YFinanceProvider` mappa i quattro ticker Yahoo verificati per FX e BTC; XAUUSD canonico viene rifiutato senza chiamata esterna perché `GC=F` è un future COMEX, non il gold spot. Test mock provider: **27 passed**; la disponibilità e continuità reale dei dati non è stata provata.
+- Market Scanner limitato all’universo canonico 1.0 e non inizializza MT5 autonomamente se scollegato; test mirati scanner/provider: **34 passed**. Selezione opportunità disponibile solo quando una sessione MT5 è già attiva. Suite completa aggiornata: **261 passed, 1 skipped in 6.24s**.
+- Configurazione importata e verificata in quel checkpoint: `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`; nessuna sessione MT5 o ordine era stato eseguito allora.
+- Rimangono aperti il protocollo OOS approvato, una fonte compatibile per XAUUSD spot e la verifica end-to-end dei dati, orchestrazione MT5 da autorizzare separatamente, QA visuale browser, installazione pulita e gate di rilascio.
+- Aggiornamento 05/11/2026: test MT5 mirati **47 passed**; suite completa `Tests` **274 passed, 2 warning Pandas**. La suite ha richiesto `--basetemp` nel workspace perché `%TEMP%` non è accessibile in questo ambiente.
+- Prova DEMO richiesta dall’utente eseguita con gate Python attivo solo in memoria. Conto `TenTrade-Server` DEMO e permessi di trading verificati; EA ancora disabilitato. Phoenix ha selezionato GBPUSD ma ha rifiutato i dati H4 con timestamp futuro; dopo tre cicli senza invio ordini il processo è stato fermato. Verificati zero posizioni, ordini pendenti e ordini negli ultimi cinque minuti. La causa del disallineamento tra timestamp MT5 e UTC rimane aperta; nessun offset è stato applicato.
+- La documentazione MQL5 dichiara UTC per i timestamp ricevuti; TenTrade pubblica GMT+3 per il rollover del proprio programma funded, ma non è stata trovata una conferma dell’offset per il server DEMO `TenTrade-Server`. Il gate resta quindi bloccato finché l’orario del conto non è confermato.
+- Nuova evidenza 05/11/2026: screenshot MT5 (Market Watch 21:55) e orologio UTC del computer (~19:56) confermano UTC+2 invernale. Aggiunta conversione `Europe/Nicosia` con supporto DST e rifiuto fail-closed di timestamp ambigui; test mirati **13 passed**, suite completa **275 passed, 2 warning**. Prova DEMO ora attiva: un BUY XAUUSD da **0.02 lotti** è stato confermato e i log successivi mostrano il monitoraggio posizione. Il processo Python usa il gate solo in memoria; nessuna abilitazione persistente o LIVE.
+- Aggiornamento 17/11/2026: il risultato broker diretto ora conserva il ticket MT5 top-level e rifiuta ticket zero prima della registrazione locale. Test mirati **17 passed**; regressione completa **277 passed, 2 warning Pandas**. La sessione DEMO precedente non è più attiva; nessuna nuova connessione è stata effettuata e lo stato broker corrente non è verificato.
+
+Questo documento aggiunge un piano operativo alla roadmap storica, senza sostituirla. Lo stato viene basato sui moduli presenti, sui checkpoint documentati e sulle verifiche registrate nel Master State. Checkpoint precedente (02/11/2026): suite completa `Tests` passata con **246 passed, 1 skipped in 5.73s**; test MT5 mock 38 passed, provider/mercato/backtest 24 passed, drawdown/validazione/learning 23 passed, Strategy Discovery/safety/ranking 35 passed. AppTest diretto della dashboard su DB temporanei — PASS. `compileall` e `git diff --check` PASS. Il modulo `test_mt5_connection.py` è uno script manuale sotto main guard, non viene eseguito da pytest. I test non certificano redditività né prontezza per il trading reale.
+
+## Avanzamento verificato — 02/11/2026
+
+- Baseline tecnica registrata nel master: suite completa **179 passed**, test mirati dashboard/PDF **10 passed**, `py_compile` e `git diff --check` PASS. Queste prove non certificano risultati economici.
+- **Fase 0 — completata:** `PHOENIX_MASTER_STATE.md` presenta il punto di lettura corrente con branch/HEAD, modifiche locali, test, modalità DEMO e collegamenti a roadmap ufficiale, piano, perimetro 1.0 e registro test. Gli aggiornamenti superati restano cronologia e non sono il punto di stato corrente.
+- **Fase 1 — in consolidamento:** `Docs/V1_SCOPE_AND_ACCEPTANCE.md` propone requisiti e criteri per tutte le aree 1.0. MT5 DEMO read-only ha verificato TenTrade-Server, `trade_allowed=False`, cinque simboli canonici e storico minimo su M5/M15/M30/H1/H4/D1. L'universo/timeframe è approvato; l'utente ha escluso un secondo broker dalla 1.0. Resta da fissare il protocollo economico.
+- Il profilo iniziale dell'universo è stato approvato: EURUSD, GBPUSD, USDJPY, XAUUSD e BTCUSD; H4 principale, D1 contesto.
+- Implementati un generatore PDF reale con contesto opzionale e un gate StrategyValidator fail-closed. La policy OOS è assente per default (`STRATEGY_VALIDATION_POLICY=None`), le soglie non possono divergere dalla policy, e il learning rivalida i risultati. I test mirati della modifica passano (24 test); la suite completa passa (200 test, 1 saltato); il test d’integrazione MT5 non invoca il main script durante la raccolta pytest.
+- Dashboard read-only limitata a BACKTEST/PAPER, con ricerca storica attivabile e report PDF scaricabile; capitale teorico e rischio non disponibile sono etichettati. AppTest diretto su fixture temporanee verifica ricerca, PDF, BACKTEST/PAPER e assenza LIVE. La fonte per posizioni broker e rischio corrente non è ancora implementata; QA browser visiva resta aperta.
+- Resta aperta l’approvazione del protocollo quantitativo OOS/costi/slippage/drawdown/minimo trade. Il secondo broker è fuori dal perimetro 1.0 per decisione utente. Finché la policy approvata non viene configurata, nessuna strategia può essere promossa. Nessuna prova economica o forward DEMO è stata eseguita.
+- Nessun test economico, forward DEMO o percorso LIVE è stato eseguito in questa attività. `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False` e trading EA disabilitato restano vincoli.
+- Apertura e chiusura richiedono contemporaneamente modalità DEMO e flag esplicito true; test mock coprono il rifiuto fuori DEMO. La configurazione runtime resta `MT5_DEMO_TRADING_ENABLED=False`.
+- PDF campione renderizzato e controllato visivamente: contenuto leggibile; la prova usa dati fittizi. QA visuale della dashboard nel browser e verifica di report rappresentativi restano aperte.
+- Il provider Yahoo fail-closed rifiuta quote non positive/non finite e timestamp/OHLCV non validi; 17 casi unitari simulati e test mirati provider/mercato/backtest (24) PASS. Verifica dati Yahoo end-to-end per ogni simbolo ancora aperta.
+- Unità max drawdown resa esplicita come valuta conto; validatore fail-closed su mismatch con policy. Test mirati backtest/validazione/learning: 23 passed; strategia promotion resta disabilitata finché policy OOS non approvata.
+- Strategy Discovery confinata a una allowlist di parametri strategici e rifiuta modifiche a gate runtime/rischio/costi/policy; test mirati: 34 passed. La suite completa è 245 passed, 1 skipped.
+- Dashboard: ricerca storica aggiunta con comando esplicito; AppTest diretto BACKTEST/ricerca/PDF/PAPER PASS. Computer Use è stato fermato dall’impossibilità di verificare l’URL del browser; QA visuale resta aperta.
+- Ranking della ricerca: candidati con metrica assente, booleana, non numerica o non finita esclusi; test mirati Strategy Discovery/safety/ranking: 35 passed. Suite aggiornata: 246 passed, 1 skipped.
+
+## Installazione pulita — nuovo tentativo 02/11/2026
+
+- Venv temporaneo nuovo; installazione da `requirements-test.txt` non completata perché pip non ha ricevuto versioni candidate per `pandas==3.0.5` dall’indice configurato.
+- Il venv temporaneo è stato rimosso; la suite non è stata eseguita in quell’ambiente. Questo non modifica l’esito della suite verificata nell’interprete esistente.
+
+**Prossimo checkpoint:** chiudere le due decisioni ancora aperte della Fase 1 e del perimetro 1.0; quindi congelare i criteri di fase 2 prima di eseguire backtest di valutazione.
+
+## Aggiornamento recupero DB — 02/11/2026
+
+- Aggiunto `Database/database_backup.py`: copia SQLite consistente con API online backup, controllo integrità e pubblicazione senza sovrascrittura. Restore sempre verso nuovo percorso.
+- Round-trip, rifiuto overwrite e sorgente corrotta verificati direttamente e tramite `Tests/test_database_backup.py` su database temporanei. La procedura è in `Docs/DATABASE_BACKUP_RECOVERY.md`. Non è stata provata un’installazione pulita o un cutover applicativo.
 
 ## Stato sintetico
 
@@ -12,8 +282,8 @@ Questo documento aggiunge un piano operativo alla roadmap storica, senza sostitu
 - Backtest, statistiche, portfolio e paper trading — implementati; la validazione delle prestazioni resta aperta.
 - Ricerca storica, Strategy Discovery e apprendimento con approvazione — presenti; non equivalgono a ML/ottimizzazione autonoma pronta all'uso.
 - MT5 — percorso DEMO e ciclo tecnico documentati; nessun passaggio LIVE è autorizzato da questo piano.
-- Dashboard professionale — da realizzare o da dimostrare con un prodotto esistente.
-- Multi-broker e multi-asset — requisiti da verificare e completare; la presenza di più provider dati non dimostra il supporto di più broker di esecuzione.
+- Dashboard professionale — prototipo read-only aggiornato con report PDF; restano da integrare la fonte persistente di stato posizioni/rischio corrente e il controllo visuale.
+- Multi-broker — fuori dal perimetro 1.0 per decisione utente; in 1.0 è previsto un solo adapter MT5. Il profilo multi-asset resta da verificare end-to-end.
 - Documentazione — disallineata: alcuni documenti indicano ancora Alpha o 2.0 Stable, mentre gli aggiornamenti più recenti descrivono checkpoint E76 e funzionalità successive.
 
 ## Fasi residue e criteri di chiusura
@@ -72,10 +342,207 @@ Questo documento aggiunge un piano operativo alla roadmap storica, senza sostitu
 
 ## Ordine di lavoro
 
-1. Allineare lo stato e fissare i requisiti di 1.0.
-2. Validare prestazioni e sicurezza in backtest/paper/DEMO.
-3. Completare dashboard, asset e broker secondo il perimetro approvato.
-4. Validare learning/ottimizzazione fuori campione.
-5. Eseguire il gate finale di rilascio.
+1. **Completato:** allineare lo stato corrente e redigere il perimetro verificabile della 1.0.
+2. **In attesa di decisione:** approvare il protocollo quantitativo OOS; la scheda dei campi richiesti è in `Docs/V1_SCOPE_AND_ACCEPTANCE.md`. Il multi-broker è rinviato dopo la 1.0.
+3. Validare prestazioni e sicurezza in backtest/paper/DEMO dopo aver congelato il protocollo.
+4. Completare dashboard, asset e broker secondo il perimetro approvato.
+5. Validare learning/ottimizzazione fuori campione.
+6. Eseguire il gate finale di rilascio.
 
 La roadmap non attribuisce una percentuale numerica di completamento: la stima dipende dal perimetro che verrà scelto per dashboard, numero di asset/broker e durata minima della validazione forward.
+
+
+## QA dashboard — 02/11/2026
+
+- Chiusura esplicita handle SQLite aggiunta ai servizi storico e ricerca dopo aver rilevato file temporanei bloccati su Windows.
+- Test service/dashboard: 8 passed, 1 skipped; AppTest smoke diretto con Streamlit su DB temporanei: PASS. La suite completa: 200 passed, 1 skipped; il modulo test MT5 viene importato senza invocare `main()`.
+- QA visiva browser della dashboard e installazione pulita restano da eseguire; il 02/11 è stato ispezionato un PDF campione generato con dati fittizi (contenuto leggibile), non un report rappresentativo end-to-end.
+
+
+## Installazione e recupero — checkpoint 02/11/2026
+
+- README e manifesti requirements separano core, dashboard, test e adapter MT5 opzionale; le versioni dirette corrispondono a quelle osservate nei due ambienti presenti. `pip check` passa in entrambi.
+- AppTest Streamlit su DB temporanei PASS; test servizi dashboard/ricerca: 8 passed, 1 skipped. La suite corrente passa con 189 passed, 1 skipped includendo lo script manuale MT5 non invocato da pytest.
+- Installazione pulita da requirements, lock delle dipendenze transitive, QA visuale browser, DB backup/restore su installazione pulita e cutover reale rimangono da verificare.
+
+
+## Bootstrap offline — 02/11/2026
+
+- Creazione di un venv temporaneo e installazione `--no-index` da `requirements-test.txt` non completate: wheel `pandas==3.0.5` non presente in cache. Nessuna rete usata; venv rimosso. La procedura online resta da verificare.
+
+
+## Migrazione DB legacy — checkpoint 02/11/2026
+
+- Migrazione di schema V5 senza colonne aggiunte dalle migrazioni V6–V8: record legacy con `trade_id=NULL` preservato; inserimento dei nuovi trade e duplicato con lo stesso ID verificati. Test DB mirati: 6 passed.
+- Suite completa: 190 passed, 1 skipped in 4.91s; `test_mt5_connection.py` è raccolto ma non invoca il main script sotto pytest. Nessuna connessione MT5.
+
+
+## Profilo asset e adapter MT5 — 02/11/2026
+
+- Allowlist e mapping fail-closed per i cinque simboli approvati; test mock dimostrano rifiuto prima di API MT5 per simboli non supportati e volume arrotondato per difetto. Test mirati MT5 mock: 27 passed.
+- Suite completa successiva: 200 passed, 1 skipped in 4.93s; nessuna connessione o ordine.
+- Validazione end-to-end del provider dati per tutti i simboli (incluso XAUUSD) e sizing sui contratti correnti restano aperti. Il secondo broker è escluso dal perimetro 1.0.
+
+
+## Gate rischio multi-asset — 02/11/2026
+
+- Test mock per tutti i cinque simboli approvati, rischio stimato con `order_calc_profit`, limite configurato, dati mancanti e valori non finiti: 34 test mirati passati includendo mapping e chiusure.
+- Suite completa `Tests`: 210 passed, 1 skipped in 5.00s. Nessuna connessione MT5 o ordine.
+- I mock provano il routing del gate, non certificano commissioni, slippage o valori contrattuali live; restano necessari i test end-to-end autorizzati separatamente.
+- Percorso `ReportExporter` 18/11: `export_pdf` ed `export_all` accettano metadata opzionali e li passano al generatore PDF. Test mirati exporter/service **4 passed**; suite completa **298 passed, 2 warning Pandas in 15.09s**, senza skip, con `--basetemp` workspace per il `PermissionError` sulla cartella `%TEMP%` di sistema. Restano download browser reale, QA visuale browser, fonte persistente di posizioni/rischio, OOS approvato, cutover e rollback.
+- Correzione analytics/report e2e 18/11: test ha trovato mapping errato degli indici `SELECT *` tra schema nuovo e legacy, che alterava P&L/periodi anche con PDF formalmente valido. `load_trades()` ora proietta le colonne canoniche esplicitamente e le statistiche/report sono riallineati. PDF generato da fixture SQLite verifica P&L lordo/perdita, ROI, equity, drawdown, periodo, universo e limiti dichiarati; legacy migrated record verificato. Test mirati **19 passed in 4.79s**; suite completa **299 passed, 2 warning Pandas in 11.65s**, nessuno skip. Restano fonte persistente di posizioni/rischio, protocollo OOS approvato, QA browser e cutover/rollback.
+- Snapshot runtime 18/11: DB persistente per posizioni Phoenix MT5 e stato osservazione; solo snapshot broker completo e valido aggiorna le posizioni, errori preservano l’ultimo snapshot marcandolo incerto. LiveTradingEngine integra la persistenza e sospende il ciclo se il salvataggio fresco fallisce. Dashboard legge solo SQLite read-only, mostra stato fresco/incerto/scaduto/assente e non dichiara flat in assenza di prova. `MT5Broker` stima rischio corrente fino allo SL in valuta conto con `order_calc_profit` quando possibile; esposizione lorda resta N/D. Test mirati **43 passed**; suite completa **305 passed, 2 warning Pandas in 14.97s**, senza skip. Evidenza solo mock; refresh con runtime DEMO attivo e QA browser restano da verificare.
+- Verifica read-only reale aggiuntiva 18/11: MT5Provider ha confermato DEMO/server; `positions_get()` valido e 1 posizione Phoenix (magic 260813), rischio allo SL disponibile via `order_calc_profit`. Snapshot scritto solo in DB temporaneo e letto come `fresh` dal servizio dashboard; DB operativo non modificato. Nessun ordine/chiusura chiamati. Non equivale a un processo LiveTradingEngine lasciato attivo né garantisce continuità del feed.
+- Verifica operativa read-only 18/11: avviato `CoreSystem().run_live_trading("EURUSD")` via terminale esistente (PID 5196, 09:23:30 Europe/Rome). Il processo ha aggiornato il database reale `phoenix_live.db`; servizio dashboard ha letto snapshot fresco con 1 posizione Phoenix e rischio disponibile; aggiornamento confermato su due cicli separati da ~30s. Gate `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, EA trading `false`; nessun ordine inviato. Processo ancora attivo al controllo 09:25:56; la verifica non certifica disponibilità continua del broker/feed né QA visuale UI.
+- Esposizione runtime per valuta 18/11: `MT5Broker` usa contratto broker e valute base/profitto per memorizzare quantità con segno; dashboard mostra gross/net per valuta e non aggrega valute diverse senza conversione verificata. Test mirati **46 passed**; suite completa **308 passed, 2 warning Pandas in 15.94s**, nessuno skip. Monitor riavviato con il codice aggiornato (PID 1548); snapshot live fresco con 1 posizione, rischio disponibile ed esposizione per 2 valute; gate DEMO/EA chiusi, nessun ordine.
+- Regressioni dashboard runtime 18/11: snapshot MT5 fresco vuoto produce 0 posizioni e zero esposizione per valuta; snapshot parziale non presenta aggregati rischio/esposizione come completi. Test mirati **17 passed**; suite completa **310 passed, 2 warning Pandas in 15.71s**, senza skip.
+
+
+## Verifica registro Strategy Discovery — 19/11/2026
+
+Il DB BACKTEST registra snapshot delle run Discovery con ID, ripristino dopo riavvio e revoca append-only. I test coprono anche payload non finiti, integrazione Core e ripristino dei parametri. Verifiche: 35 test mirati; suite completa **335 passed, 3 warning Pandas in 82.64s**. Questo chiude la persistenza tecnica della ricerca; la validazione OOS, la baseline e l’approvazione delle soglie restano decisioni necessarie prima di promuovere strategie.
+
+
+## Launcher dashboard controllabile — 19/11/2026
+
+Aggiunto `run_dashboard.py`, che avvia la dashboard read-only usando `streamlit.web.bootstrap` e i gestori SIGINT/SIGBREAK di Streamlit. Su staging con DB sintetici la prova ha verificato HTTP 200, CTRL+BREAK, `Stopping...`, exit code 0 e listener chiuso. Test lifecycle + smoke mirati: 3 passed; suite completa: **336 passed, 3 warning Pandas in 64.52s**. Il passaggio Ctrl+C attraverso l’host PowerShell e il cutover/rollback dell’app restano aperti.
+
+
+## Download PDF e launcher — 19/11/2026
+
+Il browser di staging ha rilevato un errore di import Config quando il launcher partiva da cwd esterna. run_dashboard.py ora inserisce la root progetto nel percorso import. Verifica nel browser: dashboard fixture visibile e download di phoenix_backtest_report.pdf completato. Test launcher + smoke: 4 passed; suite completa: 338 passed, 3 warning Pandas in 69.22s. Ctrl+C dall’host PTY e cutover/rollback applicativo restano aperti.
+
+
+## Backup restore e avvio candidato staging — 19/11/2026
+
+Nuovo test integra backup SQLite, restore in directory candidata, controllo integrity, avvio launcher da cwd target temporanea su loopback e arresto CTRL+BREAK. Test staging/restore + lifecycle: 4 passed; suite completa dopo l’integrazione: 338 passed, 3 warning Pandas in 69.22s. Questo prova il flusso locale isolato, non sostituisce il cutover nell’host target né il rollback del servizio precedente.
+
+## Suite completa di ripresa — 19/11/2026
+
+- Sul checkout corrente e con il venv lock indipendente: `pytest Tests -q -p no:cacheprovider --basetemp .pytest-final-resume-20261119` → **338 passed, 3 warning in 107.18s**, nessuno skip. I warning sono deprecazioni Pandas nello smoke Streamlit.
+- `compileall` sui moduli e `pip check`: PASS. `git diff --check`: PASS con soli avvisi Git LF/CRLF. Gate riletti: `MODE=DEMO`, `MT5_DEMO_TRADING_ENABLED=False`, EA `InpEnableTrading=false`.
+- Nessuna nuova connessione MT5 o esecuzione ordine in questa suite. OOS e deploy/rollback target restano aperti secondo i criteri di rilascio.
+
+## Gate fail-closed verificato — 19/11/2026
+
+- Nuova regressione `test_mt5_broker_gate_closed_rejects_before_any_mt5_call`: `MT5Broker.execute()` rifiuta con gate DEMO chiuso senza consultare API MT5.
+- Test mirati: **41 passed in 0.59s**. Suite completa: **339 passed, 3 warning in 54.33s**, nessuno skip. Gate DEMO/EA invariati e nessuna connessione o ordine durante i test.
+
+## Ciclo automatico DEMO a gate chiuso — 19/11/2026
+
+`CoreSystem.run_live_trading()` verificato per un ciclo sulla sessione DEMO esistente: selezione autonoma, avvio `LiveTradingEngine` e ciclo fino allo stop controllato. Database isolati in directory temporanea e chiusi correttamente. Gate Python/EA disabilitati; nessun `order_send` autorizzato. Verificato il monitoraggio, non l'esecuzione di ordini.
+
+## Prova DEMO a due cicli — 19/11/2026
+
+`CoreSystem.run_live_trading()` è stato eseguito per due cicli su terminale DEMO con selezione autonoma, stop controllato e database temporanei chiusi. Gate Python/EA disabilitati; il broker ordini resta fail-closed. Questa prova verifica il monitoraggio nel ciclo reale, non l'apertura di trade.
+
+Riesecuzione su richiesta 19/11/2026: suite completa corrente **339 passed, 3 warning in 56.37s**, nessuno skip; `compileall`, `pip check`, `git diff --check` PASS. Gate DEMO/EA invariati.
+
+Aggiornamento staging candidato 19/11: il test backup/restore copia i pacchetti applicativi in una directory candidata isolata, esclude credenziali operative e backup, avvia il launcher candidato, verifica HTTP 200 e arresto CTRL+BREAK/exit 0. Mirati **4 passed in 9.01s**; suite completa **339 passed, 3 warning in 62.64s**, nessuno skip. Installazione da zero e cutover/rollback target restano non provati.
+
+## Economic Model V1 nel Backtest — 20/11/2026
+
+- Integrazione isolata completata in `CoreSystem.run_backtest()` tramite `Core/backtest_economic_adapter.py`; la valutazione si conserva a parte dai trade legacy. Nessun cambio a Portfolio, percorso live o componenti MT5.
+- Test sintetici coprono un ledger completo validato (gross, spread, commissioni, slippage, finanziamento e netto) e provider/evidenze mancanti con `NOT_VALIDATED`/`net_pnl=None`. Il percorso ordinario senza evidenze rimane fail-closed.
+- Verifiche effettive: mirati **29 passed in 2.41s**; suite sicura **389 passed, 3 warning in 60.73s**, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`; `compileall` e `git diff --check` PASS.
+- Nessuna condizione TenTrade è stata dedotta o usata. Restano da acquisire evidenze contrattuali e costi storici, approvare il protocollo OOS e soltanto dopo progettare l’integrazione eventuale con contabilizzazione/validazione. Nessuna promozione OOS è abilitata.
+
+## Economic Evidence Store V1 — 20/11/2026
+
+- Creato `Database/economic_evidence_store.py`, archivio SQLite esplicitamente separato e versionato (schema 1), append-only con deduplicazione per hash record e rifiuto di database che contengono tabelle operative.
+- Il record distingue snapshot correnti da evidenze storiche; input importati sono `UNVERIFIED` per default e la ricerca temporale restituisce solo evidenze storiche marcate esplicitamente `HISTORICAL_VERIFIED`. La ricerca restituisce tutti i record sovrapposti senza risolvere conflitti.
+- Test mirati: **44 passed in 12.45s**. Suite sicura: **407 passed, 3 warning in 83.00s**, esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall` e `git diff --check`: PASS.
+- Store non collegato al Backtest, al DB dei trade, al Portfolio o al broker. Restano da definire fonte/verifica reale per profilo e valuta conto, termini storici, prezzi/spread, commissioni, slippage, finanziamento e FX; non usare `HISTORICAL_VERIFIED` senza revisione documentata e protocollo approvato.
+
+## Economic Evidence Verification Protocol V1 — 20/11/2026
+
+- Procedura documentata in `Docs/ECONOMIC_EVIDENCE_VERIFICATION_PROTOCOL_V1.md`; validatore read-only in `Core/economic_evidence_verifier.py`, con test sintetici dedicati.
+- Distingue acquisizione, controllo formale e approvazione storica; segnala dati incompleti/non autenticabili, snapshot, scadenze, duplicati, conflitti, rifiuti e revoche. L'approvazione non viene creata automaticamente, non muta lo store e non abilita EconomicModel/Backtest.
+- Risultati verificati: **56 passed** mirati; suite sicura **421 passed, 3 warning**, esclusi i due test vietati; `compileall` e `git diff --check` PASS. Warning Pandas e avvisi Git LF/CRLF documentati nel master state.
+- Nessuna migrazione schema. Resta da definire un archivio audit persistente per rapporti e azioni reject/revoke, oltre alla raccolta e revisione documentale di evidenze TenTrade reali. Prossimo passo implementabile dopo approvazione: progettare un audit journal append-only separato, poi acquisire fonti ufficiali con revisore autorizzato; mantenere l'integrazione economica bloccata fino ad allora.
+
+Riesecuzione finale dopo hardening del controllo conflitti: mirati **56 passed in 20.12s**, suite sicura **421 passed, 3 warning in 85.14s** con i due test vietati esclusi. Nessuna regressione rilevata.
+
+## Economic Evidence Audit Journal V1 — 20/11/2026
+
+- Journal isolato schema 1 implementato in `Database/economic_evidence_audit_journal.py` per snapshot rapporti e decisioni append-only REVIEW/APPROVE/REJECT/REVOKE. Include hash del rapporto/decisione e catena hash degli eventi per evidenza; `audit_evidence()` rileva sequenze incoerenti e `verify_integrity()` controlla i contenuti persistiti.
+- Approvazione rifiutata senza `FORMALLY_CHECKED`; riferimenti report/evidenza mancanti o non corrispondenti, duplicati, ID sensibili e timestamp retrodatati non sono accettati. Nessuna mutazione dell’Evidence Store e nessuna promozione/integrazione operativa.
+- Mirati **70 passed in 32.80s**; suite sicura **435 passed, 3 warning in 90.58s** con esclusione dei due test MT5 vietati; `compileall` e `git diff --check` PASS.
+- Documentazione in `Docs/ECONOMIC_EVIDENCE_AUDIT_JOURNAL_V1.md`; protocollo precedente aggiornato. I trigger SQLite proteggono da normali modifiche applicative, non da un amministratore del database/filesystem; reviewer ID non prova identità. Evidenze TenTrade reali e autenticazione non sono disponibili.
+- Prossimo intervento: solo se richiesto, definire storage indipendente autenticato/WORM per garanzie più forti e una procedura di revisione dei documenti originali. Mantenere modello economico e trading non collegati.
+
+## MT5 Safety Fix Phase 1 - 20/11/2026
+
+Corrette due condizioni di sicurezza localizzate: la sincronizzazione non sostituisce una posizione locale quando il ticket MT5 differisce o e invalido; il broker rifiuta richieste di chiusura con ticket/risposta ambigui, tipo posizione non riconosciuto, volume o prezzo non finiti/non positivi. Una risposta multiposizione con stato locale gia aperto sospende il ciclo senza aggiornare lo snapshot. I controlli sono coperti da test mock e non attivano MT5.
+
+Verifiche effettive: 53 test mirati passati; suite `Tests` sicura **468 passed, 3 warning Pandas in 90.71s**, con esclusione esplicita dei due test vietati; `compileall` e `git diff --check` PASS. Il gate DEMO resta disabilitato e l'EA resta disabilitato.
+
+La sincronizzazione MT5 non e completa. Prima di consolidare ulteriori modifiche servono: riconciliazione del PnL realizzato dal deal, stato persistente di chiusura pendente, recupero dopo riavvio, idempotenza end-to-end DB/memoria e revisione del ramo `MT5 EXTERNAL CLOSE`.
+
+## MT5 Safety Fix Phase 2 - 20/11/2026
+
+Nel percorso Live, la chiusura mantiene ora la posizione nel controller durante richiesta, incertezza e contabilizzazione. Un esito incerto non viene ritentato, non crea un trade e non aggiorna saldo/guard; la posizione pending blocca nuove aperture. Solo dopo salvataggio DB riuscito e completamento dei passaggi legacy in memoria viene rilasciata. Backtest/Paper conservano il comportamento precedente.
+
+Verifiche: test mirati **75 passed in 3.90s**; suite offline sicura **476 passed, 3 warning Pandas in 108.32s**, esclusi esplicitamente i due test vietati; `compileall` e `git diff --check` PASS. Nessuna modifica allo schema DB, nessuna connessione MT5 e nessun ordine.
+
+Il lifecycle e in memoria soltanto e non viene recuperato dopo riavvio. `CLOSE_ACCOUNTED` non attesta PnL realizzato: deal/PnL, atomicita DB/memoria, recupero durevole e ramo `MT5 EXTERNAL CLOSE` restano aperti.
+
+## MT5 Durable Reconciliation V9 — Step 1 repository isolato — 21/11/2026
+
+Implementato `Database/mt5_close_journal.py` con test sintetici dedicati. Il repository isolato gestisce le quattro tabelle V9 per workflow, eventi, evidenze deal ed eventi contabili; richiede un target esplicito temporaneo/in memoria e rifiuta DB operativi Phoenix, tabelle non riconosciute, versioni/schema parziali o incompatibili. Non viene creato da `CoreSystem` e non è importato dal percorso Live.
+
+Lo schema è additivo e ripetibile sul fixture V8: le righe e la forma della tabella `trades` restano invariate. Sono verificati chiavi/indici univoci, foreign key, trigger append-only, validazione decimale e UTC, payload allowlisted, idempotenza dei duplicati identici e rifiuto di quelli divergenti. Le operazioni multi-record usano transazioni/rollback. Tutti i record introdotti dall’API sono `SYNTHETIC_UNVERIFIED`; nessun dato sintetico viene dichiarato PnL realizzato.
+
+Test mirati: **32 passed**. Suite sicura: **508 passed, 3 warning Pandas in 103.35s**, nessuno skip; esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. `compileall` sui file V9 e `git diff --check`: PASS. Uno smoke bundle ha avuto un timeout nella prima suite aggregata, ma è passato isolatamente; la suite finale successiva è passata. I test sono offline/mock e il test del terminale esistente usa un mock.
+
+Restano fuori perimetro: provisioning account scope reale, propagazione operativa di `position_identifier`, intent durevole prima dell’invio, acquisizione history MT5, contabilizzazione Live atomica, recovery dopo riavvio e verifica del PnL realizzato. I trigger SQLite non sono immutabili contro un amministratore del file. Il repository V9 è un prototipo isolato e non autorizza né abilita trading.
+
+## MT5 Opening Reconciliation V10.4.3 — 23/11/2026
+
+- Creato Core/mt5_opening_reconciliation.py: valutatore offline di osservazioni sintetiche relative agli intenti di apertura MT5.
+- Creato Tests/test_mt5_opening_reconciliation.py con 12 test di sicurezza superati.
+- Verificati intenti mancanti, stati non validi, account/server/magic discordanti, identita incomplete o ambigue e identificativi MT5 divergenti.
+- Una corrispondenza completa restituisce SYNTHETIC_MATCH, non una conferma autenticata del broker.
+- broker_verified=False e release_authorized=False: nessuno sblocco automatico degli intenti.
+- Regressione offline aggregata: 101 passed in 32.59s.
+- Compilazione Python PASS. Controllo isolamento da funzioni MT5 operative PASS.
+- Nessuna connessione MT5, nessun ordine e nessuna modifica all'archivio degli intenti.
+- Non implementati: acquisizione autenticata dello storico broker, riconciliazione autorevole e procedura sicura di rilascio delle prenotazioni.
+- Il componente non e collegato al percorso operativo Live. Le protezioni esistenti rimangono invariate.
+
+
+## MT5 Opening Reconciliation V10.4.4 — 23/11/2026
+
+- Correlazione offline tra intento recuperato, binding dell'archivio, snapshot della posizione e fill sintetici. Il confronto richiede un riferimento registrato all'ordine o al deal e verifica la copertura temporale e il volume dei fill.
+- Una risposta persa senza riferimenti sufficienti, uno snapshot vuoto, una history incompleta o identificativi discordanti mantengono il blocco. Il replay deduplica i deal identici e blocca i duplicati in conflitto.
+- Verifica offline completata: 44 test dedicati e 161 test di regressione, per un totale di 205 superati e 0 falliti. Verificata la conservazione dell'intento, del saldo e dei contatori della TradingGuard.
+- Le fixture sintetiche consentono al massimo SYNTHETIC_MATCH. Tutti gli esiti mantengono broker_verified=False e release_authorized=False. Restano aperti l'acquisizione autenticata della history broker e il rilascio sicuro della prenotazione.
+
+## MT5 Opening Evidence Contract V10.4.5 — 23/11/2026
+
+Stato: IMPLEMENTATO — VERIFICATO OFFLINE
+
+### Attività completate
+- Creato Core/mt5_opening_evidence_contract.py.
+- Creato Tests/test_mt5_opening_evidence_contract.py.
+- Implementata la classificazione delle evidenze sintetiche ed esterne non autenticate.
+- Integrati i risultati dei controlli esistenti di sessione, attestazione e riconciliazione dello storico.
+- Implementato il blocco delle evidenze incomplete, incoerenti o non autenticate.
+- Mantenuti broker_verified=False e release_authorized=False in tutti gli esiti.
+
+### Verifiche
+- Test dedicati V10.4.5: 22 passed.
+- Regressione MT5 mirata: 135 passed.
+- Regressione generale offline: 1007 passed, 0 failed, 0 skipped.
+- Esclusi Tests/test_mt5_connection.py e Tests/test_demo_safety_gate.py.
+- Sintassi Python: PASS.
+
+### Limitazioni
+- Nessuna autenticazione effettiva del broker.
+- Nessuna acquisizione reale della history MT5.
+- Nessun rilascio automatico degli intenti bloccati.
+- Nessuna integrazione con il percorso operativo Live.
+- LIVE e DEMO trading disabilitati.
+
+### Prossima fase
+V10.4.6 — Definizione e verifica offline dei requisiti per la provenienza autenticata delle evidenze broker, mantenendo il blocco operativo fino a verifica autorevole.
