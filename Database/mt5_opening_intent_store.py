@@ -142,6 +142,18 @@ class MT5OpeningIntentStore:
         with self._transaction() as db:
             return self._active(db)
 
+    def matches_prepared(self, intent_id, context):
+        """Check the archive binding and the active reservation in one snapshot."""
+        self._require_context(context)
+        active = self.recover()
+        return active is not None and (
+            active["intent_id"], active["state"], active["phoenix_symbol"],
+            active["broker_symbol"], active["magic"]
+        ) == (
+            intent_id, "PREPARED", context.phoenix_symbol,
+            context.broker_symbol, str(context.magic)
+        )
+
     def prepare(self, context, *, intent_id=None):
         """Reserve the only slot. Return the UUID only after commit succeeds."""
         self._require_context(context)

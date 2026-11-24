@@ -6,6 +6,8 @@ Versione 16.0
 ========================================
 """
 
+from datetime import datetime, timezone
+
 from Logs.logger import Logger
 
 from Core.equity_curve import EquityCurve
@@ -34,6 +36,45 @@ from Core.report_service import ReportService
 class PerformanceAnalytics:
 
     INITIAL_CAPITAL = 10000.0
+
+    @staticmethod
+    def _report_metadata(trades):
+        symbols = sorted({str(row[1]) for row in trades if len(row) > 1 and row[1]})
+        timestamps = []
+        timezone_aware = None
+        period_unavailable = False
+
+        for row in trades:
+            for index in (12, 13):
+                if len(row) <= index or not row[index]:
+                    continue
+                try:
+                    timestamp = datetime.fromisoformat(str(row[index]).replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    period_unavailable = True
+                    break
+                has_timezone = timestamp.utcoffset() is not None
+                if timezone_aware is not None and has_timezone != timezone_aware:
+                    period_unavailable = True
+                    break
+                timezone_aware = has_timezone
+                if has_timezone:
+                    timestamp = timestamp.astimezone(timezone.utc)
+                timestamps.append(timestamp)
+            if period_unavailable:
+                break
+
+        if timestamps and not period_unavailable:
+            period = f"{min(timestamps).isoformat()} - {max(timestamps).isoformat()}"
+        else:
+            period = "non disponibile: timestamp assenti o non interpretabili"
+
+        return {
+            "mode": "non specificato: non memorizzato nei record trade",
+            "period": period,
+            "universe": symbols or "non specificato: simboli assenti",
+            "limits": "non disponibili nei record trade",
+        }
 
     def __init__(self, database):
 
@@ -115,7 +156,7 @@ class PerformanceAnalytics:
 
         for row in reversed(trades):
 
-            pnl = float(row[7])
+            pnl = float(row[9])
 
             equity += pnl
 
@@ -174,9 +215,9 @@ class PerformanceAnalytics:
 
         print()
 
-        print("Win Rate         :", risk["win_rate"], "%")
+        print("Win Rate su PnL registrato :", risk["win_rate"], "%")
         print("Win/Loss Ratio   :", winloss)
-        print("Profit Factor    :", risk["profit_factor"])
+        print("Profit Factor su PnL registrato :", risk["profit_factor"])
         print("Sharpe Ratio     :", sharpe)
         print("Sortino Ratio    :", sortino)
         print("Calmar Ratio     :", calmar)
@@ -191,7 +232,7 @@ class PerformanceAnalytics:
 
         print("Gross Profit     :", risk["gross_profit"])
         print("Gross Loss       :", risk["gross_loss"])
-        print("Profitto Netto   :", self.database.total_profit())
+        print("PnL registrato (costi non verificati) :", self.database.total_profit())
         print("Best Trade       :", self.database.best_trade())
         print("Worst Trade      :", self.database.worst_trade())
         print("Media Trade      :", self.database.average_profit())
@@ -204,7 +245,7 @@ class PerformanceAnalytics:
 
         print()
 
-        print("ROI              :", roi, "%")
+        print("ROI su PnL registrato :", roi, "%")
         print("Equity           :", round(equity, 2))
         print("Drawdown Max     :", round(max_drawdown, 2))
 
@@ -313,7 +354,10 @@ class PerformanceAnalytics:
 
         if scelta == "S":
 
-            self.report_service.export_all(statistics)
+            self.report_service.export_all(
+                statistics,
+                metadata=self._report_metadata(trades),
+            )
 
             Logger.success(
                 "Report esportati: performance_report.txt/.csv/.json/.html/.pdf"

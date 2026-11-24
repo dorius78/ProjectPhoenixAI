@@ -6,6 +6,9 @@ Versione 2.0
 ========================================
 """
 
+import time
+
+from Config.settings import SUPPORTED_MT5_SYMBOLS
 from Logs.logger import Logger
 
 try:
@@ -30,33 +33,7 @@ class MarketScanner:
 
     def load_default(self):
 
-        self.symbols = [
-
-            "BTC-USD",
-
-            "ETH-USD",
-
-            "SOL-USD",
-
-            "BNB-USD",
-
-            "EURUSD=X",
-
-            "GBPUSD=X",
-
-            "USDJPY=X",
-
-            "GC=F",
-
-            "SI=F",
-
-            "CL=F",
-
-            "^GSPC",
-
-            "^IXIC"
-
-        ]
+        self.symbols = list(SUPPORTED_MT5_SYMBOLS)
 
         Logger.success(
 
@@ -126,7 +103,13 @@ class MarketScanner:
         # E76.34 - MT5 MARKET ACTIVITY GUARD
         # =====================================
 
-        if mt5 is None:
+        if (
+            mt5 is None
+            or not isinstance(symbol, str)
+            or symbol.strip().upper() not in {
+                item.upper() for item in SUPPORTED_MT5_SYMBOLS
+            }
+        ):
             return False
 
         # =====================================
@@ -137,17 +120,11 @@ class MarketScanner:
 
             terminal = mt5.terminal_info()
 
-            if terminal is None or not getattr(
-                terminal,
-                "connected",
-                False
-            ):
-
-                if not mt5.initialize():
-                    Logger.warning(
-                        "E76.34.3: MT5 non connesso."
-                    )
-                    return False
+            # Read-only market selection must never initialize a terminal or
+            # establish a new MT5 session as a side effect.
+            if terminal is None or not getattr(terminal, "connected", False):
+                Logger.warning("E76.34.3: MT5 non connesso; mercato rifiutato.")
+                return False
 
         except Exception as error:
 
@@ -158,12 +135,7 @@ class MarketScanner:
 
             return False
 
-        mt5_symbol = (
-            str(symbol)
-            .replace("=X", "")
-            .replace("-", "")
-            .replace("^", "")
-        )
+        mt5_symbol = symbol.strip().upper()
 
         try:
 

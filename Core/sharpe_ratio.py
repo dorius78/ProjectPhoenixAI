@@ -41,7 +41,7 @@ class SharpeRatio:
 
             returns.append(
 
-                float(trade[7])
+                float(trade[9])
 
             )
 

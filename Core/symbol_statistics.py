@@ -51,7 +51,7 @@ class SymbolStatistics:
 
             symbol = trade[1]
 
-            pnl = float(trade[7])
+            pnl = float(trade[9])
 
             stats[symbol]["trades"] += 1
 

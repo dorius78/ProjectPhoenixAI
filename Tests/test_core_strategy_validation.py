@@ -1,25 +1,27 @@
-﻿from Core.core_system import CoreSystem
+from Core.core_system import CoreSystem
+from Core.strategy_validator import StrategyValidator
+from Tests.strategy_validation_fixtures import add_validation_context, approved_policy
+
 
 def test_core_system_validate_strategy_result():
     core = CoreSystem()
-
-    strategy_result = {
-        "net_profit": 100,
-        "win_rate": 0.60,
-        "profit_factor": 1.50,
-        "max_drawdown": 20,
-        "total_trades": 50
+    criteria = {
+        "min_net_profit": 0,
+        "min_win_rate": 50.0,
+        "min_profit_factor": 1.0,
+        "max_drawdown": 30,
+        "min_trades": 20,
     }
-
+    core.strategy_validator = StrategyValidator(approved_policy(criteria))
     result = core.validate_strategy_result(
-        strategy_result,
-        {
-            "min_net_profit": 0,
-            "min_win_rate": 0.50,
-            "min_profit_factor": 1.0,
-            "max_drawdown": 30,
-            "min_trades": 20
-        }
+        add_validation_context({
+            "net_profit": 100,
+            "win_rate": 60.0,
+            "profit_factor": 1.50,
+            "max_drawdown": 20,
+            "total_trades": 50,
+        }),
+        criteria,
     )
 
     assert result["valid"] is True
@@ -28,22 +30,23 @@ def test_core_system_validate_strategy_result():
 
 def test_core_system_validate_strategy_result_rejects_invalid():
     core = CoreSystem()
-
+    criteria = {
+        "min_net_profit": 0,
+        "min_win_rate": 50.0,
+        "min_profit_factor": 1.0,
+        "max_drawdown": 30,
+        "min_trades": 20,
+    }
+    core.strategy_validator = StrategyValidator(approved_policy(criteria))
     result = core.validate_strategy_result(
-        {
+        add_validation_context({
             "net_profit": -100,
-            "win_rate": 0.30,
+            "win_rate": 30.0,
             "profit_factor": 0.70,
             "max_drawdown": 50,
-            "total_trades": 5
-        },
-        {
-            "min_net_profit": 0,
-            "min_win_rate": 0.50,
-            "min_profit_factor": 1.0,
-            "max_drawdown": 30,
-            "min_trades": 20
-        }
+            "total_trades": 5,
+        }),
+        criteria,
     )
 
     assert result["valid"] is False

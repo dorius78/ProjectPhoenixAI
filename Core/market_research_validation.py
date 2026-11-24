@@ -35,7 +35,9 @@ class MarketResearch:
 
     def analyze(self, database):
         # Ricava i nomi reali delle colonne senza modificare i dati.
-        database.cursor.execute("SELECT * FROM trades LIMIT 0")
+        columns = getattr(database, "TRADE_COLUMNS", None)
+        projection = ", ".join(columns) if columns else "*"
+        database.cursor.execute(f"SELECT {projection} FROM trades LIMIT 0")
         description = database.cursor.description or ()
         columns = [item[0] for item in description]
 

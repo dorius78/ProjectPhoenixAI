@@ -47,7 +47,7 @@ class TimeframeStatistics:
 
             timeframe = "1H"
 
-            pnl = float(trade[7])
+            pnl = float(trade[9])
 
             stats[timeframe]["trades"] += 1
 

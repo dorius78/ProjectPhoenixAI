@@ -104,7 +104,7 @@ class PerformanceAnalyticsCalculator:
 
         for row in reversed(trades):
 
-            pnl = float(row[7])
+            pnl = float(row[9])
 
             equity += pnl
 

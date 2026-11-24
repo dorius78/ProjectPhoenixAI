@@ -45,7 +45,7 @@ class RecoveryFactor:
 
             pnl = float(
 
-                trade[7]
+                trade[9]
 
             )
 

@@ -1,5 +1,8 @@
+from decimal import Decimal, InvalidOperation
+
 from Core.analysis_engine import AnalysisEngine
 from Core.paper_trading_engine import PaperTradingEngine
+from Core.paper_risk_profile import load_paper_risk_profile
 from Database.database_manager import DatabaseManager
 from Data.mt5_provider import MT5Provider
 from Config.settings import SYMBOL
@@ -7,7 +10,17 @@ from Config.settings import SYMBOL
 
 class PaperDecisionBridge:
 
-    def __init__(self):
+    def __init__(
+        self, *, ordinary_risk_for_symbol=None, ordinary_profile_path=None,
+        day_start_equity_for_symbol=None,
+    ):
+
+        if ordinary_profile_path is not None:
+            if ordinary_risk_for_symbol is not None:
+                raise ValueError("Specify one ordinary paper risk source")
+            ordinary_risk_for_symbol = load_paper_risk_profile(
+                ordinary_profile_path, day_start_equity_for_symbol,
+            )
 
         self.provider = MT5Provider()
         self.last_processed_candle = None
@@ -15,6 +28,25 @@ class PaperDecisionBridge:
 
         self.paper_database = DatabaseManager("phoenix_paper.db")
         self.paper_engine = PaperTradingEngine(database=self.paper_database)
+        self.ordinary_risk_for_symbol = ordinary_risk_for_symbol
+
+    def _open_paper_trade(self, trade):
+        if self.paper_engine.has_position():
+            return None
+
+        terms = {name: trade[name] for name in ("side", "entry", "stop_loss", "take_profit", "symbol")}
+        if self.ordinary_risk_for_symbol is None:
+            return self.paper_engine.open_trade(**terms, size=trade["size"])
+
+        risk = self.ordinary_risk_for_symbol(terms["symbol"])
+        if risk is None:
+            return None
+        try:
+            for name in ("entry", "stop_loss", "take_profit"):
+                terms[name] = Decimal(str(terms[name]))
+        except InvalidOperation:
+            return None
+        return self.paper_engine.open_ordinary_trade(**terms, **risk)
 
     # =====================================
     # SINGOLA ITERAZIONE
@@ -331,25 +363,7 @@ class PaperDecisionBridge:
         # 9. PAPER POSITION
         # =================================
 
-        position = None
-
-        if not self.paper_engine.has_position():
-
-            position = self.paper_engine.open_trade(
-
-                side=trade["side"],
-
-                entry=trade["entry"],
-
-                stop_loss=trade["stop_loss"],
-
-                take_profit=trade["take_profit"],
-
-                symbol=trade["symbol"],
-
-                size=trade["size"]
-
-            )
+        position = self._open_paper_trade(trade)
 
         self.provider.disconnect()
 

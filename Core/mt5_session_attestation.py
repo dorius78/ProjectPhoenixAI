@@ -1,10 +1,12 @@
 """Offline evaluation of caller-supplied synthetic records for one session."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-from Core.mt5_account_scope_binding import MT5AccountScopeBinding, SyntheticBrokerSession
+from Core.mt5_account_scope_binding import (
+    MT5AccountScopeBinding, SessionBindingCheck, SyntheticBrokerSession,
+)
 from Core.mt5_position_identity import _validate_scope
 
 
@@ -96,3 +98,58 @@ def evaluate_attestations(binding: MT5AccountScopeBinding,
     if instant >= record.valid_until:
         return AttestationStatus.EXPIRED
     return AttestationStatus.SYNTHETIC_MATCH
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SyntheticAccountObservation:
+    """Transient fixture input. Only the validation result is reportable."""
+
+    account_id: int | None = field(repr=False)
+    session: SyntheticBrokerSession | None
+    trade_mode: str | None
+    observed_at: datetime
+
+
+def check_synthetic_account_session(
+    binding: MT5AccountScopeBinding,
+    *,
+    authorized_account_id: int,
+    intent_scope_id: str,
+    first: SyntheticAccountObservation,
+    current: SyntheticAccountObservation,
+    records: tuple[SyntheticAttestation, ...],
+    evaluated_at: datetime,
+) -> SessionBindingCheck:
+    """Compare two synthetic observations against one binding and its supplied history.
+
+    The authorized account ID is the independently supplied fixture mapping for
+    this binding. A synthetic match conveys no permission to dispatch an order.
+    """
+    if type(binding) is not MT5AccountScopeBinding or intent_scope_id != binding.context.account_scope_id:
+        return SessionBindingCheck(("INTENT_BINDING_MISMATCH",))
+    if type(authorized_account_id) is not int or authorized_account_id <= 0:
+        return SessionBindingCheck(("AUTHORIZED_ACCOUNT_INVALID",))
+    for observation in (first, current):
+        if type(observation) is not SyntheticAccountObservation:
+            return SessionBindingCheck(("OBSERVATION_MISSING",))
+        if type(observation.account_id) is not int or observation.account_id != authorized_account_id:
+            return SessionBindingCheck(("ACCOUNT_ID_MISMATCH",))
+        if observation.trade_mode != "DEMO":
+            return SessionBindingCheck(("DEMO_MODE_REQUIRED",))
+        check = binding.check(observation.session)
+        if check.issues:
+            return check
+    try:
+        start, end, now = (_utc(value) for value in
+                           (first.observed_at, current.observed_at, evaluated_at))
+    except (ValueError, OverflowError):
+        return SessionBindingCheck(("INVALID_OBSERVATION_TIME",))
+    if not start <= end <= now:
+        return SessionBindingCheck(("OBSERVATION_ORDER_INVALID",))
+    for instant in (start, now):
+        status = evaluate_attestations(binding, records, evaluated_at=instant)
+        if status != AttestationStatus.SYNTHETIC_MATCH:
+            return SessionBindingCheck((status.value,))
+    if first.session != records[0].session or current.session != records[0].session:
+        return SessionBindingCheck(("ATTESTED_SESSION_MISMATCH",))
+    return SessionBindingCheck(())

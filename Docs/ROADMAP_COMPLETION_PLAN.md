@@ -579,3 +579,194 @@ Il checkpoint non autentica evidenze broker reali e non abilita LIVE o DEMO.
 
 ### Prossimo checkpoint
 Da determinare attraverso la roadmap ufficiale e la verifica dei requisiti ancora aperti.
+
+---
+
+## CHECKPOINT V10.4.7 — Broker Authentication Requirements
+Data: 23/11/2026
+
+### Contratto offline
+- Vengono valutati sei requisiti dichiarati: fonte autorevole, identità verificabile, integrità autenticata, binding di sessione, freschezza e policy anti-replay.
+- Stati previsti: `BLOCKED`, `REQUIREMENTS_INCOMPLETE` e `REQUIREMENTS_DECLARED`. Quest'ultimo indica la completezza delle dichiarazioni. Ogni esito della funzione mantiene `broker_verified=False` e `release_authorized=False`.
+- L'autenticazione effettiva del broker resta da implementare. LIVE e DEMO trading restano disabilitati.
+
+### Verifiche offline
+- 49 test mirati superati, inclusi 16 dedicati a V10.4.7. Sintassi Python verificata.
+- Regressione estesa: 1.053 test superati, tre timeout nei test di apertura con processi figli e tre avvisi Pandas. I tre casi sono poi passati in una ripetizione mirata con un launcher compatibile con l'avvio dei processi figli su Windows.
+- Esclusi `Tests/test_mt5_connection.py` e `Tests/test_demo_safety_gate.py`. MT5 simulato in memoria e import delle credenziali bloccato nel launcher di test.
+- Regressione finale in un'unica sessione: 1.056 test superati in 398,19 s, con tre avvisi Pandas. Una precedente esecuzione con il launcher corretto aveva ancora un timeout prima del dispatch. Nel run finale i test di apertura sono stati eseguiti per primi, con timeout e asserzioni invariati.
+
+### Prossima fase
+Definire una fonte broker autorevole e i controlli di integrità, binding di sessione, freschezza e anti-replay, mantenendo separata l'autorizzazione operativa.
+
+### Criteri di accettazione per le evidenze broker
+
+- **Fonte candidata.** Usare un'attestazione emessa dal broker o da un emittente da esso delegato, con formato documentato, ambito dichiarato e chiave di verifica ottenuta tramite un canale ufficiale indipendente dall'evidenza. Lo stato resta bloccato finché emittente, delega e modalità di distribuzione, rotazione e revoca delle chiavi non sono confermati. Nessuna fonte specifica è stata qualificata.
+- **Identità e integrità.** Verificare la firma sul contenuto con una chiave previamente approvata per l'emittente e l'ambito. Il contenuto firmato deve includere versione, identificativo emittente e chiave, tipo di evidenza, ambito del conto, server, identificativo di sessione, riferimento dell'intento, timestamp UTC e identificativo univoco. Rifiutare schema, firma, chiave o versione non validi, anche quando i campi appaiono strutturalmente completi.
+- **Binding di sessione.** Confrontare conto, server, sessione e intento firmati con il contesto atteso, ottenuto indipendentemente dall'evidenza. Bloccare se il contesto è assente, ambiguo o discordante.
+- **Freschezza.** Usare un orologio UTC indipendente dall'evidenza e una policy esplicita per età massima e tolleranza futura. Bloccare timestamp invalidi, scaduti o troppo nel futuro e bloccare se manca una policy approvata. Le soglie restano da stabilire dopo avere qualificato la fonte.
+- **Anti-replay.** Registrare atomicamente emittente e identificativo univoco dell'evidenza dopo i controlli e prima di restituire un esito positivo. Conservare il registro attraverso i riavvii per tutta la finestra di accettazione, inclusa la tolleranza dell'orologio. Bloccare duplicati, conflitti concorrenti e indisponibilità del registro.
+- **Prova di accettazione offline.** Usare chiavi, attestazioni e sessioni sintetiche. Coprire esito valido, contenuto alterato, chiave sconosciuta o revocata, binding errato, timestamp fuori finestra, replay dopo riavvio, replay concorrente e registro indisponibile. Il contratto V10.4.7 conserva entrambi i flag a `False`. La prova successiva resta isolata dal percorso operativo e non autorizza ordini o rilascio di intenti.
+
+Il passo successivo è verificare se il broker pubblica una specifica e un canale indipendente per le chiavi. Nel frattempo si possono progettare le fixture offline con dati sintetici, mantenendo LIVE e DEMO trading disabilitati.
+
+## Piano 1.0 — Auto-learning e profili di conto
+
+Phoenix analizza i mercati, confronta le opportunità e produce BUY, SELL o NO TRADE. Il Trading Guard verifica la proposta rispetto al profilo del conto. Il ciclo previsto gestisce una posizione alla volta e rivaluta il simbolo dopo la chiusura confermata. Backtest, paper trading e dashboard documentano decisioni, risultati e motivi di blocco.
+
+### Adattamento delle strategie
+
+- Riutilizzare Strategy Discovery e Learning Engine. Da dati storici o paper trading, il ciclo automatico deve misurare i risultati dei segnali, generare candidati entro lo spazio dei parametri consentiti e confrontarli con la strategia di riferimento. Ogni proposta conserva il profilo, il periodo, la versione dei dati e del modello dei costi, le metriche e il motivo della raccomandazione.
+- Congelare prima della valutazione la baseline, i periodi di selezione e di verifica, le fonti dei costi e le soglie di accettazione. Il confronto fuori campione usa dati successivi alla selezione. Costi o dati mancanti, mancato raggiungimento delle soglie o assenza di approvazione bloccano la promozione.
+- Automatizzare la ricerca, la valutazione e la proposta. L'applicazione di una strategia approvata deve essere tracciata, riproducibile e reversibile anche dopo un riavvio. Parametri appresi e risultati del paper trading non possono modificare i vincoli del profilo, i gate di trading o la policy di validazione.
+
+### Profili di conto
+
+Phoenix deve adattare dimensionamento, soglie e margini al capitale effettivo e alla valuta del conto. Gli importi degli esempi sono fixture. Il dimensionamento deve rispettare lotto minimo, passo volume, precisione e limiti dello strumento. Se il lotto minimo supera il rischio consentito, l'esito è NO TRADE. Il profilo ordinario usa limiti propri configurabili e rende gli obiettivi della challenge inapplicabili. Il profilo prop applica le regole di società, prodotto e fase. Entrambi riusano strategia e auto-learning, con validazione per profilo e regole di rischio escluse dai parametri apprendibili.
+
+- **Ordinario.** Usare limiti espliciti scelti per il conto, con disponibilità di equity, capitale e costi verificabili. Consentire la valutazione offline con il medesimo motore di strategia e una configurazione di rischio dedicata.
+- **Prop firm.** Identificare società, prodotto, fase, tipo di conto e versione delle regole. Il primo profilo da verificare in simulazione è FTMO 2-Step Standard. Le regole di FundedNext e The5ers richiedono profili e prove distinte. Un profilo riutilizza l'adapter MT5 previsto per la 1.0.
+- Provare in simulazione le soglie esatte, il cambio giorno e ora legale, P&L aperto e costi, profit target, conteggio dei giorni e finestre news/mercato per fase. Se manca un dato indispensabile, il Guard restituisce NO TRADE. Un limite interno più prudente rimane identificabile rispetto al limite contrattuale.
+
+### Autonomia su MT5
+
+- ChatGPT serve in fase di configurazione per leggere le regole ufficiali del broker o della prop firm, chiarire le specifiche degli strumenti e preparare i parametri da approvare. Ogni profilo approvato conserva fonte, versione e ambito di applicazione.
+- Phoenix carica il profilo localmente e gestisce segnali, dimensionamento, limiti, stato delle posizioni e registrazione degli esiti senza chat aperta, chiamate a ChatGPT o interventi manuali per singolo segnale. L'auto-learning esegue localmente ricerca e valutazione. Le promozioni seguono il processo di approvazione previsto e rispettano i limiti del profilo.
+- Criterio di accettazione: avviare e riavviare la simulazione con ChatGPT indisponibile, usando un profilo ordinario e uno prop. Verificare il caricamento della configurazione, le decisioni e la registrazione degli esiti. Un profilo mancante o dati indispensabili non verificabili bloccano nuove aperture. LIVE e DEMO trading restano disabilitati per le verifiche attuali.
+
+### Ordine e criteri di chiusura
+
+1. Definire il profilo FTMO offline e compilare la scheda del protocollo fuori campione in `Docs/V1_SCOPE_AND_ACCEPTANCE.md`. Approvare soglie e fonti prima delle prove economiche.
+2. Validare rischio e strategie con scenari riproducibili per conto ordinario e FTMO. Dimostrare il ciclo di proposta, approvazione e revoca del learning e verificare che i candidati non alterino le regole del conto.
+3. Completare dashboard, riconciliazione, avvio e ripristino nell'ambiente target. La qualificazione delle evidenze broker segue i criteri della sezione precedente e resta aperta finché manca una fonte autorevole.
+4. Chiudere la 1.0 con regressione offline, verifica del pacchetto, rollback e risultati economici documentati. LIVE e DEMO trading restano disabilitati.
+
+### Prima verifica del profilo FTMO offline
+
+Il modulo `Core/ftmo_2_step_risk.py` calcola soglie e margini giornalieri e totali a partire da capitale iniziale, saldo di riferimento ed equity. Distingue margine zero, violazione e valutazione indisponibile. Il modulo è isolato dal Trading Guard operativo. Superati 14 casi dedicati e 49 test dei contratti di evidenza broker nella stessa sessione offline.
+
+Verifica dello snapshot FTMO: il modulo confronta la data del saldo e quella dell'equity con il giorno CE(S)T della valutazione. Usa un limite di età fornito dal chiamante e rifiuta timestamp futuri o privi di fuso. Verificati il cambio di giorno in inverno e in estate e il limite di freschezza. Superati 25 test FTMO e 49 test dei contratti broker nella stessa sessione offline.
+
+Proiezione offline dopo un ordine simulato. Il modulo sottrae da entrambi i margini la perdita incrementale stimata in valuta conto, inclusi i costi forniti dal chiamante. Rifiuta stime mancanti o invalide. Un margine proiettato pari a zero non lascia capacità per nuove aperture. Superati 35 test FTMO e 49 test dei contratti broker.
+
+Obiettivi per fase verificati offline. Challenge e Verification richiedono rispettivamente saldo al 110% e 105% del capitale iniziale, zero posizioni aperte e almeno quattro giorni distinti di apertura in CE(S)T. Sul conto FTMO questi due obiettivi non si applicano. Lo storico delle aperture deve essere fornito per la fase corrente. Superati 44 test FTMO e 49 test dei contratti broker.
+
+Restano da qualificare la fonte, il limite di età operativo e il modello che produce la stima di perdita. Prossima verifica del profilo: restrizioni news e pause di mercato per fase.
+
+Verificata la scalabilità del profilo FTMO su cinque capitali sintetici da 125,50 a 1.000.000,25 in valuta conto. Superati 49 test FTMO. Restano da verificare il dimensionamento per strumento e il profilo ordinario end-to-end.
+
+Dimensionamento per strumento verificato con bridge MT5 simulato. Cinque capitali su ciascuno dei simboli approvati coprono volume minimo, arrotondamento verso il basso e rifiuto oltre il massimo. Il costo simulato dello stop è espresso nella valuta del conto. Superati 114 test offline fra rischio MT5, simboli e profilo FTMO. Restano da verificare le specifiche effettive per simbolo e il percorso end-to-end del profilo ordinario con limiti configurabili.
+
+### Profilo ordinario — dimensionamento offline
+
+Il modulo `Core/ordinary_account_risk.py` dimensiona una proposta a partire da equity, limiti percentuali configurabili e perdita stimata per lotto in valuta conto. Usa il minore tra budget per operazione e margine giornaliero, rispetta il passo e il volume massimo e rifiuta la proposta se il lotto minimo non rientra nel budget. La perdita per lotto è fornita dal chiamante e include i costi stimati. Superati 11 test sul profilo ordinario e 49 sul profilo FTMO. Il modulo resta offline. Restano da convalidare fonte e freschezza dello snapshot, specifiche effettive degli strumenti e integrazione nel paper trading.
+
+Verifica nel motore PAPER: `open_ordinary_trade` usa l'equity simulata, i limiti del conto e i costi stimati per dimensionare. Converte i lotti in unità prima di aprire la posizione, per campioni lineari con prezzi nella valuta conto. Provati apertura, stop, aggiornamento del saldo e rifiuto del secondo trade o di una proposta fuori budget. Superati 65 test offline tra PAPER, rischio ordinario e FTMO. Restano da integrare il profilo nel flusso automatico e la contabilizzazione netta dei costi, e da validare fonti e strumenti reali.
+
+Il bridge PAPER usa il dimensionamento ordinario quando è configurata una funzione che fornisce i dati di rischio per simbolo. Se la fonte configurata non fornisce dati, l'apertura viene bloccata. Il motore deduce i costi stimati una volta alla chiusura e usa il risultato netto per saldo e registrazione. Verificati dispatch e chiusura con dipendenze simulate, 66 test offline superati. Restano da collegare una fonte di profilo verificata al launcher automatico e da provare il ciclo completo con dati storici e archiviazione effettiva.
+
+Il bridge PAPER può caricare un profilo ordinario da JSON locale all'avvio. Lo schema 1 richiede `account_type=ORDINARY`, `source`, `profile_version`, `limits` e `symbols`; importi e percentuali sono stringhe decimali. Il riferimento di equity di inizio giornata arriva separatamente dal simulatore. File assente o incompleto impedisce l'inizializzazione del profilo, mentre simbolo sconosciuto o equity iniziale indisponibile bloccano l'apertura. Verificato il ricaricamento in una seconda istanza senza servizi ChatGPT o MT5, con 67 test offline superati. Restano l'integrazione del riferimento giornaliero nel launcher e la prova storica completa con persistenza.
+
+Replay PAPER ordinario offline completato su una sequenza sintetica di quotazioni e segnali per un simbolo. Il replay carica il profilo JSON, usa come riferimento giornaliero l'equity alla prima quotazione UTC osservata e registra il P&L netto con gli orari storici in SQLite. La prova attraversa due giorni, rifiuta una nuova apertura quando il margine residuo non copre il lotto minimo e consente di nuovo il dimensionamento al cambio giorno. Risultati riletti dopo riapertura del database. Superati 68 test mirati. Restano da collegare dati storici e segnali generati dal motore di analisi, e da integrare un riferimento giornaliero verificato nel launcher automatico.
+
+Replay da candele collegato ad AnalysisEngine. Il segnale usa solo le barre precedenti già chiuse. La simulazione considera il prezzo di apertura della barra successiva, applica il profilo locale e aggiorna le posizioni alle aperture delle barre. Una prova con analizzatore simulato controlla assenza di accesso alle barre future e prezzo di esecuzione; una seconda esegue AnalysisEngine con candele sintetiche. Superati 70 test mirati. Il modello attuale usa prezzi alle aperture delle barre. Restano l'importazione di uno storico verificato, il trattamento intrabar e la valutazione economica fuori campione.
+
+Replay PAPER intrabar: dopo la simulazione all'apertura, il motore usa massimo, minimo e chiusura della barra per verificare stop e target. Se entrambi sono raggiunti nella stessa barra, prevale lo stop secondo la regola conservativa del PositionController. L'ora di apertura identifica la barra di uscita; l'ora effettiva di esecuzione resta ignota. Superati 71 test mirati. Restano la modellazione di gap e slippage, uno storico verificato e la valutazione economica fuori campione.
+
+### Prova DEMO limitata — controllo offline
+
+Verificate le transizioni per un massimo di tre tentativi di apertura in sequenza. Il controllo si ferma se il conto DEMO, l'apertura o la chiusura non sono confermati. NO TRADE non consuma un tentativo. Superati 7 test del controllo e 49 dei contratti broker. Lo stato è in memoria e il controllo non è collegato al gate MT5. Prima della prova sul terminale servono identificazione autorevole del conto e degli esiti e un limite durevole che sopravviva a riavvii e tentativi concorrenti.
+
+Persistenza della prova una tantum verificata offline in SQLite. Il contatore e la prenotazione sopravvivono alla riapertura del database. Una prenotazione concorrente vince e l'altra viene rifiutata. Un archivio completato non può essere reinizializzato allo stesso percorso. Superati 10 test del controllo DEMO e 49 dei contratti broker. Il limite di tre tentativi appartiene esclusivamente alla prova e il limite di una posizione alla volta si applica anche durante la prova. Restano la verifica autorevole del conto e degli esiti e l'integrazione con il ciclo DEMO che richiude il gate a fine prova. Nessuna connessione o ordine nel checkpoint.
+
+---
+
+### FTMO News & Session Guard V1
+Data: 24/11/2026
+Stato: OFFLINE PASS
+
+Implementati:
+- Core/ftmo_news_session_guard.py.
+- Tests/test_ftmo_news_session_guard.py.
+- Valutazione delle restrizioni news per fase FTMO.
+- Finestra restrittiva di 2 minuti prima e dopo.
+- Controllo degli strumenti interessati.
+- Controllo della copertura del calendario.
+- Controllo delle interruzioni di mercato superiori a 2 ore.
+- Buffer preventivo prima della chiusura.
+- Blocco in presenza di dati mancanti o invalidi,
+  secondo i requisiti del contratto offline.
+
+Validazione:
+- 26 test dedicati superati.
+- 49 test FTMO Risk superati.
+- 75 test mirati complessivi superati.
+- 1188 test generali offline superati.
+- Zero failed, zero errors, 3 warnings.
+- Durata regressione generale: 567.19s.
+- Sintassi Python: PASS.
+- Git diff check: PASS.
+- Esclusi i due test MT5 vietati.
+
+Sicurezza:
+- LIVE disabilitato.
+- DEMO automatico disabilitato.
+- release_authorized=False in tutti gli esiti.
+- Nessuna connessione MT5.
+- Nessun ordine autorizzato.
+- Nessuna integrazione operativa.
+- I flag di verifica non costituiscono autenticazione.
+
+Attivita ancora aperte per la versione 1.0:
+
+1. Verificare le regole ufficiali FTMO applicabili.
+2. Qualificare le fonti del calendario economico.
+3. Verificare orari, festivita e sessioni per strumento.
+4. Validare freschezza e mapping dei simboli.
+5. Implementare le restrizioni relative al gap trading.
+6. Gestire preventivamente le posizioni aperte.
+7. Valutare il rischio di esecuzione SL/TP durante le news.
+8. Integrare FTMO Risk e News Guard nel Trading Guard.
+9. Validare il profilo FTMO nel Paper Trading.
+10. Completare il modello economico di gap e slippage.
+11. Completare il protocollo fuori campione.
+12. Proseguire autenticazione e riconciliazione broker.
+13. Completare dashboard, release e rollback.
+14. Consolidare lo storico tecnico e documentale in Git.
+
+I limiti interni di Phoenix rimangono distinti dai
+limiti contrattuali FTMO.
+
+Il modulo attuale costituisce una verifica offline
+parziale e non certifica la conformita operativa FTMO.
+
+Branch: fix/mt5-sync-safety-20261031.
+HEAD di riferimento: 38d9eac.
+Nessun commit o push effettuato.
+
+---
+
+## CHECKPOINT 2026-11-24 - FINAL OFFLINE CONSOLIDATION
+
+- Branch: fix/mt5-sync-safety-20261031
+- Base HEAD: 38d9eac
+- File preparati nello staging: 128
+- Validazione sintattica Python: 404 file PASS
+- Controllo credenziale storica: 520 file, zero corrispondenze
+- Diff check staging: PASS
+- Prima regressione finale: 1186 passed, 2 failed per timeout.
+- Ripetizione mirata: 2 passed in 7.28s.
+- Regressione conclusiva: 1188 passed, 3 warnings in 383.98s.
+- Exit code pytest: 0.
+- Modulo MT5 Opening Integration eseguito con precedenza.
+- Nessuna modifica ai timeout o alle asserzioni.
+- Causa dei timeout intermittenti non definitivamente identificata.
+- Esclusi test_mt5_connection.py e test_demo_safety_gate.py.
+- MODE=DEMO.
+- MT5_DEMO_TRADING_ENABLED=False.
+- EA InpEnableTrading=false.
+- LIVE e DEMO automatico non autorizzati.
+- Nessuna autorizzazione operativa deriva dai test.
+- Push sospeso in attesa di verifica revoca credenziale storica.
+- Prossimo passo: backup finale e autorizzazione commit locale.
+- Successiva fase tecnica: autenticazione broker e integrazione FTMO secondo roadmap.

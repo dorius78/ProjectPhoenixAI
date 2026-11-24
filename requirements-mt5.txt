@@ -1,0 +1,2 @@
+# Optional Windows-only MT5 adapter dependency; installation does not enable trading.
+MetaTrader5==5.0.6090

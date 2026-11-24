@@ -125,6 +125,22 @@ def test_strategy_discovery_parameter_restore():
     assert settings.PHOENIX_MIN_CONFIDENCE == original
 
 
+def test_strategy_discovery_ranking_discards_invalid_metrics():
+    discovery = StrategyDiscovery()
+    valid = {"strategy": {"id": "valid"}, "result": {"net_profit": 5.0}}
+    invalid = [
+        {"strategy": {"id": "missing"}, "result": {}},
+        {"strategy": {"id": "nan"}, "result": {"net_profit": float("nan")}},
+        {"strategy": {"id": "infinite"}, "result": {"net_profit": float("inf")}},
+        {"strategy": {"id": "bool"}, "result": {"net_profit": True}},
+        {"strategy": {"id": "string"}, "result": {"net_profit": "not-a-number"}},
+        None,
+    ]
+
+    assert discovery.rank_candidates([*invalid, valid], metric="net_profit") == [valid]
+    assert discovery.get_best(invalid, metric="net_profit") is None
+
+
 def test_core_system_strategy_discovery_isolation():
 
     from Core.core_system import CoreSystem

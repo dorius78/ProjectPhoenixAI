@@ -32,7 +32,7 @@ class OmegaRatio:
 
         for trade in trades:
 
-            pnl = float(trade[7])
+            pnl = float(trade[9])
 
             if pnl > 0:
 

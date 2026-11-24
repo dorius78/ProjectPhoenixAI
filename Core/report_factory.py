@@ -109,7 +109,9 @@ class ReportFactory:
 
         filename,
 
-        statistics
+        statistics,
+
+        metadata=None
 
     ):
 
@@ -117,6 +119,8 @@ class ReportFactory:
 
             filename,
 
-            statistics
+            statistics,
+
+            metadata
 
         )

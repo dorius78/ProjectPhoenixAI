@@ -67,8 +67,13 @@ class MarketProvider:
         self,
         symbol,
         period="5d",
-        interval="1h"
+        interval="1h",
+        start_utc=None,
+        end_utc=None,
     ):
+
+        if (start_utc is None) != (end_utc is None):
+            raise ValueError("start_utc and end_utc must be supplied together")
 
         if self.use_mt5:
 
@@ -80,13 +85,20 @@ class MarketProvider:
                 return self.provider.get_historical_data(
                     symbol,
                     period=period,
-                    interval=interval
+                    interval=interval,
+                    start_utc=start_utc,
+                    end_utc=end_utc,
                 )
 
             if hasattr(
                 self.provider,
                 "get_candles"
             ):
+
+                if start_utc is not None:
+                    raise RuntimeError(
+                        "Il provider MT5 non supporta intervalli UTC espliciti."
+                    )
 
                 return self.provider.get_candles(
                     symbol,
@@ -102,7 +114,9 @@ class MarketProvider:
         return self.provider.get_historical_data(
             symbol,
             period=period,
-            interval=interval
+            interval=interval,
+            start_utc=start_utc,
+            end_utc=end_utc,
         )
 
     def disconnect(self):

@@ -70,27 +70,42 @@ def test_backtest_engine():
     assert report["buy"] == 2
     assert report["sell"] == 1
 
-    assert report["wins"] == 2
-    assert report["losses"] == 1
+    assert report["wins"] is None
+    assert report["losses"] is None
+    assert report["wins_before_costs"] == 2
+    assert report["losses_before_costs"] == 1
 
-    assert report["win_rate"] == 66.67
+    assert report["win_rate"] is None
+    assert report["win_rate_before_costs"] == 66.67
 
     assert report["gross_profit"] == 500.0
     assert report["gross_loss"] == 100.0
 
-    assert report["net_profit"] == 400.0
+    assert report["net_profit"] is None
+    assert report["pnl_before_costs"] == 400.0
 
-    assert report["capital"] == 10400.0
+    assert report["capital"] is None
+    assert report["capital_before_costs"] == 10400.0
 
-    assert report["roi"] == 4.0
+    assert report["roi"] is None
+    assert report["roi_before_costs"] == 4.0
 
-    assert report["profit_factor"] == 5.0
+    assert report["profit_factor"] is None
+    assert report["profit_factor_before_costs"] == 5.0
 
-    assert report["max_drawdown"] == 100.0
+    assert report["max_drawdown"] is None
+    assert report["max_drawdown_before_costs"] == 100.0
+    assert report["max_drawdown_unit"] == "unverified_pnl_units"
+    assert report["win_rate"] is None
+    assert report["win_rate_before_costs"] == 66.67
 
     assert report["activity"] == 3.0
 
     assert report["market_bias"] == "LONG"
+    assert report["economic_validation"]["status"] == "NOT_VALIDATED"
+    assert report["economic_validation"]["costs_applied"] is False
+    assert report["economic_validation"]["slippage_applied"] is False
+    assert report["economic_validation"]["cost_ledger"] == []
 
     # =====================================
     # ULTIMO TRADE

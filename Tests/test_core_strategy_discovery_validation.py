@@ -1,4 +1,6 @@
 ﻿from Core.core_system import CoreSystem
+from Core.strategy_validator import StrategyValidator
+from Tests.strategy_validation_fixtures import add_validation_context, approved_policy
 
 
 def test_validate_strategy_discovery_results():
@@ -35,6 +37,10 @@ def test_validate_strategy_discovery_results():
         "max_drawdown": 500,
         "min_trades": 30
     }
+
+    core.strategy_validator = StrategyValidator(approved_policy(criteria))
+    for item in results:
+        item["result"] = add_validation_context(item["result"])
 
     validated = core.validate_strategy_discovery_results(
         results,

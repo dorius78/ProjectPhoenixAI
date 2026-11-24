@@ -41,7 +41,7 @@ class WinLossRatio:
 
             pnl = float(
 
-                trade[7]
+                trade[9]
 
             )
 

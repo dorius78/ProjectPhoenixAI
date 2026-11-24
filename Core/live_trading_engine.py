@@ -63,6 +63,8 @@ from Core.trading_guard import TradingGuard
 from Core.mt5_account_context import MT5AccountContext
 from Core.mt5_position_identity import MT5PositionIdentity
 from Database.mt5_opening_intent_store import MT5OpeningIntentStore
+from Execution.mt5_opening_authorization import OpeningAttempt, reserved_opening
+from Config.settings import SUPPORTED_MT5_SYMBOLS
 
 
 class LiveTradingEngine:
@@ -76,6 +78,7 @@ class LiveTradingEngine:
         portfolio,
         backtest,
         database,
+        symbol_selector=None,
         *,
         verified_mt5_opening_context=None,
         mt5_opening_continuity_verified=False,
@@ -90,9 +93,12 @@ class LiveTradingEngine:
         self.analysis = analysis
         self.execution = execution
         self.position_controller = position_controller
+        if hasattr(self.position_controller, "retain_pending_close"):
+            self.position_controller.retain_pending_close = True
         self.portfolio = portfolio
         self.backtest = backtest
         self.database = database
+        self.symbol_selector = symbol_selector
         # A trusted caller must verify both continuity and the active account.
         # There is deliberately no production continuity or account provider.
         self._verified_mt5_opening_context = verified_mt5_opening_context
@@ -100,6 +106,8 @@ class LiveTradingEngine:
         self._mt5_opening_pending = False
         self._mt5_opening_store = mt5_opening_store
         self._mt5_opening_scope = None
+        self._last_entry_candle = None
+        self._last_entry_candles = {}
 
         self.guard = TradingGuard(
             self.portfolio.get_balance()
@@ -108,6 +116,47 @@ class LiveTradingEngine:
     # =====================================
     # SINCRONIZZAZIONE POSIZIONE MT5
     # =====================================
+
+    def _select_next_symbol(self):
+        """Return a canonical allowlisted symbol or fail closed."""
+        selector = getattr(self, "symbol_selector", None)
+        if not callable(selector):
+            return None
+        try:
+            candidate = selector()
+        except Exception as error:
+            Logger.warning(
+                f"Riselezione mercato non riuscita: {type(error).__name__}"
+            )
+            return None
+        if not isinstance(candidate, str) or not candidate.strip():
+            return None
+        normalized = candidate.strip().casefold()
+        return next(
+            (
+                symbol
+                for symbol in SUPPORTED_MT5_SYMBOLS
+                if symbol.casefold() == normalized
+            ),
+            None,
+        )
+
+    def _rotate_market_after_close(self, current_symbol, close_confirmed):
+        """Rescan only after a broker-confirmed close was journaled."""
+        if not close_confirmed or not callable(
+            getattr(self, "symbol_selector", None)
+        ):
+            return current_symbol
+        selected = self._select_next_symbol()
+        if selected is not None:
+            Logger.info(
+                f"Nuovo mercato selezionato dopo la chiusura: {selected}"
+            )
+        else:
+            Logger.warning(
+                "Nessun mercato valido selezionato; nuovi ingressi sospesi."
+            )
+        return selected
 
     def _persist_mt5_snapshot(self, positions, status="fresh"):
         persist = getattr(
@@ -187,6 +236,17 @@ class LiveTradingEngine:
         if position.get("status") != "CLOSE_PENDING":
             return None
         return position.get("close_state") or "CLOSE_STATE_MISSING"
+
+    def _set_pending_close_state(self, state):
+        setter = getattr(self.position_controller, "set_close_state", None)
+        if callable(setter):
+            return setter(state) is True
+        getter = getattr(self.position_controller, "get_position", None)
+        position = getter() if callable(getter) else None
+        if isinstance(position, dict) and position.get("status") == "CLOSE_PENDING":
+            position["close_state"] = state
+            return True
+        return False
 
     def _sync_mt5_position(self):
 
@@ -320,8 +380,22 @@ class LiveTradingEngine:
     def _get_current_price(
         self,
         symbol,
-        data=None
+        data=None,
+        side=None,
     ):
+
+        broker_quote = getattr(self.execution, "get_current_price", None)
+        if callable(broker_quote):
+            try:
+                value = broker_quote(symbol, side=side)
+                if value is None:
+                    return None
+                value = float(value)
+                import math
+                return value if math.isfinite(value) and value > 0 else None
+            except Exception as error:
+                Logger.warning(f"Prezzo broker non disponibile per {symbol}: {error}")
+                return None
 
         # =================================
         # METODO 1
@@ -718,6 +792,19 @@ class LiveTradingEngine:
 
             return False
 
+        pending_state = self._pending_close_state()
+        if pending_state in {
+            "CLOSE_REQUEST_IN_FLIGHT",
+            "CLOSE_STATE_MISSING",
+            "CLOSE_UNCERTAIN",
+            "CLOSE_CONFIRMED_UNACCOUNTED",
+            "CLOSE_ACCOUNTING_UNCERTAIN",
+        }:
+            Logger.warning(
+                f"Chiusura {pending_state}: nessun nuovo invio o contabilizzazione."
+            )
+            return False
+
         # =================================
         # IDEMPOTENCY CHECK
         # =================================
@@ -740,6 +827,8 @@ class LiveTradingEngine:
             if self.database.has_trade(
                 trade_id
             ):
+
+                self._set_pending_close_state("CLOSE_UNCERTAIN")
 
                 Logger.info(
                     "TRADE GIA PROCESSATO: "
@@ -834,22 +923,27 @@ class LiveTradingEngine:
             # EXECUTION CLOSE
             # =================================
 
-            report = self.execution.close(
-                closed
-            )
+            self._set_pending_close_state("CLOSE_REQUEST_IN_FLIGHT")
+            try:
+                report = self.execution.close(closed)
+            except Exception as error:
+                self._set_pending_close_state("CLOSE_UNCERTAIN")
+                Logger.error(
+                    "Esito chiusura incerto dopo eccezione broker; "
+                    f"nessun retry automatico: {type(error).__name__}."
+                )
+                return False
 
         # =================================
         # VERIFICA ESECUZIONE
         # =================================
 
-        execution_success = report.get(
-            "success",
-            True
+        execution_success = bool(
+            report and report.get("success", False)
         )
 
-        dry_run = report.get(
-            "dry_run",
-            False
+        dry_run = bool(
+            report and report.get("dry_run", False)
         )
 
         # =================================
@@ -857,6 +951,8 @@ class LiveTradingEngine:
         # =================================
 
         if not execution_success:
+
+            self._set_pending_close_state("CLOSE_UNCERTAIN")
 
             # DRY RUN non è una chiusura reale.
 
@@ -877,6 +973,8 @@ class LiveTradingEngine:
 
             return False
 
+        self._set_pending_close_state("CLOSE_CONFIRMED_UNACCOUNTED")
+
         # =================================
         # TRADE DATABASE
         # =================================
@@ -887,6 +985,8 @@ class LiveTradingEngine:
         )
 
         if trade is None:
+
+            self._set_pending_close_state("CLOSE_CONFIRMED_UNACCOUNTED")
 
             Logger.error(
                 "Impossibile costruire "
@@ -899,42 +999,47 @@ class LiveTradingEngine:
         # DATABASE
         # =================================
 
-        self.database.save_trade(
-            trade
-        )
+        try:
+            trade_saved = self.database.save_trade(trade)
+        except Exception as error:
+            self._set_pending_close_state("CLOSE_CONFIRMED_UNACCOUNTED")
+            Logger.error(
+                "Chiusura broker confermata ma salvataggio DB fallito; "
+                f"stato mantenuto pendente ({type(error).__name__})."
+            )
+            return False
+        if trade_saved is not True:
+            self._set_pending_close_state("CLOSE_CONFIRMED_UNACCOUNTED")
+            self._persist_mt5_snapshot(None, status="uncertain")
+            Logger.error(
+                f"Chiusura confermata ma trade {trade.get('trade_id')} "
+                "non salvato come nuovo record; contabilizzazione sospesa."
+            )
+            return False
+
+        # The prior snapshot predates this confirmed close. Mark it uncertain
+        # until the next complete broker read refreshes the full position set.
+        self._persist_mt5_snapshot(None, status="uncertain")
 
         # =================================
         # BACKTEST
         # =================================
 
-        self.backtest.add_trade(
-            trade
-        )
-
-        # =================================
-        # PORTFOLIO
-        # =================================
-
-        self.portfolio.update_balance(
-            trade["pnl"]
-        )
-
-        # =================================
-        # TRADING GUARD
-        # =================================
-
-        self.guard.register_trade(
-            trade["pnl"],
-            self.portfolio.get_balance()
-        )
-
-        # =================================
-        # RIMOZIONE PORTFOLIO
-        # =================================
-
-        self.portfolio.remove(
-            trade["symbol"]
-        )
+        try:
+            self.backtest.add_trade(trade)
+            self.portfolio.update_balance(trade["pnl"])
+            self.guard.register_trade(
+                trade["pnl"],
+                self.portfolio.get_balance()
+            )
+            self.portfolio.remove(trade["symbol"])
+        except Exception as error:
+            self._set_pending_close_state("CLOSE_ACCOUNTING_UNCERTAIN")
+            Logger.error(
+                "Trade salvato ma contabilizzazione in memoria incompleta; "
+                f"nuovi ingressi sospesi ({type(error).__name__})."
+            )
+            return False
 
         # =================================
         # RESET POSITION CONTROLLER
@@ -945,7 +1050,21 @@ class LiveTradingEngine:
         # rimanere nello stato OPEN.
         #
 
-        self.position_controller.reset()
+        complete_close = getattr(
+            self.position_controller,
+            "complete_pending_close",
+            None,
+        )
+        if callable(complete_close):
+            if complete_close() is not True:
+                self._set_pending_close_state("CLOSE_ACCOUNTING_UNCERTAIN")
+                Logger.error(
+                    "Trade contabilizzato ma stato posizione non rilasciato; "
+                    "nuovi ingressi sospesi."
+                )
+                return False
+        else:
+            self.position_controller.reset()
 
         # =================================
         # REPORT
@@ -1044,7 +1163,7 @@ class LiveTradingEngine:
             return "SUBMISSION_UNKNOWN", tickets
         return status, tickets
 
-    def _submit_mt5_opening(self, trade, bridge):
+    def _submit_mt5_opening(self, trade, bridge, *, guard_decision=None):
         if (
             self.position_controller.has_position()
             or not self._mt5_opening_ready()
@@ -1075,7 +1194,13 @@ class LiveTradingEngine:
             if self._read_mt5_opening_context(bridge, symbol) != context:
                 return False
             try:
-                order = self.execution.execute(trade)
+                attempt = OpeningAttempt(
+                    store=store, intent_id=intent_id, context=context, side=trade.get("side"),
+                    stop_loss=trade.get("stop_loss"), take_profit=trade.get("take_profit"),
+                    guard_decision=guard_decision,
+                )
+                with reserved_opening(attempt):
+                    order = self.execution.execute(trade)
             except Exception as error:
                 Logger.warning(f"Esito apertura MT5 incerto: {type(error).__name__}")
                 order = None
@@ -1192,6 +1317,31 @@ class LiveTradingEngine:
         Logger.success("Posizione registrata nel Portfolio.")
         return True
 
+    def _is_new_closed_candle(self, data, symbol=None):
+        """Allow one entry attempt per fully closed candle and symbol."""
+        if data is None or len(data) < 2:
+            return False
+        closed_time = data.index[-2]
+        if closed_time is None:
+            return False
+        markers = getattr(self, "_last_entry_candles", None)
+        if not isinstance(markers, dict):
+            markers = {}
+            self._last_entry_candles = markers
+        key = (
+            str(symbol).strip().upper()
+            if isinstance(symbol, str) and symbol.strip()
+            else "__default__"
+        )
+        previous_time = markers.get(key)
+        if key == "__default__" and previous_time is None:
+            previous_time = getattr(self, "_last_entry_candle", None)
+        if previous_time == closed_time:
+            return False
+        markers[key] = closed_time
+        self._last_entry_candle = closed_time
+        return True
+
     def start(
         self,
         symbol,
@@ -1243,8 +1393,15 @@ class LiveTradingEngine:
 
                 if self.position_controller.has_position():
 
+                    position_before = self.position_controller.get_position()
+                    position_side = (
+                        position_before.get("side")
+                        if isinstance(position_before, dict)
+                        else None
+                    )
                     price = self._get_current_price(
-                        symbol
+                        symbol,
+                        side=position_side,
                     )
 
                     if price is None:
@@ -1257,10 +1414,6 @@ class LiveTradingEngine:
                         time.sleep(delay)
 
                         continue
-
-                    position_before = (
-                        self.position_controller.get_position()
-                    )
 
                     if position_before is not None:
 
@@ -1308,8 +1461,12 @@ class LiveTradingEngine:
                         closed.get("status") == "CLOSED"
                     ):
 
-                        self._process_closed_position(
+                        close_confirmed = self._process_closed_position(
                             closed
+                        )
+                        symbol = self._rotate_market_after_close(
+                            symbol,
+                            close_confirmed,
                         )
 
                     time.sleep(
@@ -1322,11 +1479,19 @@ class LiveTradingEngine:
                 # NESSUNA POSIZIONE
                 # =================================
 
+                if not symbol and callable(
+                    getattr(self, "symbol_selector", None)
+                ):
+                    symbol = self._select_next_symbol()
+                    if symbol is None:
+                        time.sleep(delay)
+                        continue
+
                 data = self.candles.get_candles(
 
                     symbol,
 
-                    period="5d",
+                    period="3mo",
 
                     interval=interval
 
@@ -1345,6 +1510,18 @@ class LiveTradingEngine:
                         delay
                     )
 
+                    continue
+
+                if not self._is_new_closed_candle(data, symbol):
+                    time.sleep(delay)
+                    continue
+
+                closed_data = data.iloc[:-1].copy()
+                if len(closed_data) < 100:
+                    Logger.warning(
+                        "Storico chiuso insufficiente per l'analisi H4."
+                    )
+                    time.sleep(delay)
                     continue
 
                 # =================================
@@ -1395,7 +1572,7 @@ class LiveTradingEngine:
 
                 result = self.analysis.analyze(
 
-                    data,
+                    closed_data,
 
                     price,
 
@@ -1424,7 +1601,7 @@ class LiveTradingEngine:
                 ):
 
                     if mt5_bridge is not None:
-                        self._submit_mt5_opening(trade, mt5_bridge)
+                        self._submit_mt5_opening(trade, mt5_bridge, guard_decision=(can_trade, reason))
                         time.sleep(delay)
                         continue
 

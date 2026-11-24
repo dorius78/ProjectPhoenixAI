@@ -19,6 +19,8 @@ class PositionController:
         Logger.success("Position Controller V12 inizializzato.")
 
         self.position = None
+        self.retain_pending_close = False
+        self.last_close_state = None
 
     # =====================================
     # APERTURA POSIZIONE
@@ -121,6 +123,9 @@ class PositionController:
 
         if self.position is None:
 
+            return None
+
+        if self.position.get("status") == "CLOSE_PENDING":
             return None
 
         current_price = float(current_price)
@@ -514,9 +519,34 @@ class PositionController:
 
         closed = self.position.copy()
 
-        self.position = None
+        if self.retain_pending_close:
+            self.position["status"] = "CLOSE_PENDING"
+            self.position["close_state"] = "CLOSE_REQUESTED"
+        else:
+            self.position = None
 
         return closed
+
+    def set_close_state(self, state):
+        """Update the in-memory lifecycle of a retained live close."""
+        if (
+            self.position is None
+            or self.position.get("status") != "CLOSE_PENDING"
+        ):
+            return False
+        self.position["close_state"] = state
+        return True
+
+    def complete_pending_close(self):
+        """Release the live position only after all current accounting steps pass."""
+        if (
+            self.position is None
+            or self.position.get("status") != "CLOSE_PENDING"
+        ):
+            return False
+        self.last_close_state = "CLOSE_ACCOUNTED"
+        self.position = None
+        return True
 
     # =====================================
     # POSIZIONE

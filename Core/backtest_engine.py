@@ -7,6 +7,9 @@ Versione 12.0
 """
 
 from Logs.logger import Logger
+from decimal import Decimal
+
+from Core.economic_model import EconomicEvaluation, MODEL_VERSION
 
 
 class BacktestEngine:
@@ -29,6 +32,10 @@ class BacktestEngine:
 
         self.total_bars = 0
 
+        # Economic evaluations are keyed separately from the legacy trade
+        # records: trade['pnl'] and the persisted schema remain untouched.
+        self.economic_evaluations = {}
+
     # =====================================
     # AGGIUNGI TRADE
     # =====================================
@@ -48,6 +55,143 @@ class BacktestEngine:
             f"Trade chiuso #{self.closed_trades}"
 
         )
+
+    def record_economic_evaluation(self, trade_index, evaluation):
+        """Attach a separate economic result to one already-added backtest trade."""
+        if isinstance(trade_index, bool) or not isinstance(trade_index, int):
+            raise TypeError("trade_index must be an integer")
+        if trade_index < 0 or trade_index >= len(self.history):
+            raise IndexError("trade_index is outside the closed-trade history")
+        if not isinstance(evaluation, EconomicEvaluation):
+            raise TypeError("evaluation must be an EconomicEvaluation")
+        if trade_index in self.economic_evaluations:
+            raise ValueError("trade already has an economic evaluation")
+        self.economic_evaluations[trade_index] = evaluation
+
+    @staticmethod
+    def _decimal_text(value):
+        return None if value is None else format(value, "f")
+
+    def _build_economic_summary(self):
+        total = len(self.history)
+        evaluations = self.economic_evaluations
+        ordered = [evaluations[index] for index in sorted(evaluations)]
+        currencies = {
+            result.account_currency
+            for result in ordered
+            if result.account_currency is not None
+        }
+        single_account_currency = len(currencies) == 1 and all(
+            result.account_currency in currencies for result in ordered
+        )
+        complete_coverage = (
+            total > 0
+            and len(evaluations) == total
+            and set(evaluations) == set(range(total))
+        )
+
+        ledger = []
+        for index in sorted(evaluations):
+            result = evaluations[index]
+            row = {
+                "trade_index": index,
+                "symbol": self.history[index].get("symbol"),
+                "status": result.validation_status,
+                "gross_pnl": self._decimal_text(
+                    result.gross_pnl_account_currency
+                ),
+                "spread_cost": self._decimal_text(
+                    result.spread_cost_account_currency
+                ),
+                "commission_cost": self._decimal_text(
+                    result.commission_cost_account_currency
+                ),
+                "slippage_cost": self._decimal_text(
+                    result.slippage_cost_account_currency
+                ),
+                # Financing is signed: positive is a debit, negative a credit.
+                "financing_cost": self._decimal_text(
+                    result.financing_cost_account_currency
+                ),
+                "net_pnl": self._decimal_text(
+                    result.net_pnl_account_currency
+                ),
+                "account_currency": result.account_currency,
+                "provenance": dict(result.provenance),
+                "reasons": list(result.reasons),
+            }
+            ledger.append(row)
+
+        reasons = []
+        if total == 0:
+            reasons.append("no closed trades are available for economic evaluation")
+        if not complete_coverage:
+            reasons.append("economic evaluation is missing for one or more closed trades")
+        for index in sorted(evaluations):
+            for reason in evaluations[index].reasons:
+                reasons.append(f"trade {index}: {reason}")
+        if ordered and not single_account_currency:
+            reasons.append("economic trades do not share one verified account currency")
+
+        def total_if_complete(field_name):
+            if not complete_coverage or not single_account_currency:
+                return None
+            values = [getattr(result, field_name) for result in ordered]
+            if any(value is None for value in values):
+                return None
+            return sum(values, Decimal(0))
+
+        all_validated = (
+            complete_coverage
+            and single_account_currency
+            and all(
+                result.validation_status == "VALIDATED"
+                and result.net_pnl_verified is True
+                and result.net_pnl_account_currency is not None
+                for result in ordered
+            )
+        )
+        if all_validated:
+            reasons = []
+
+        net_pnl = (
+            total_if_complete("net_pnl_account_currency")
+            if all_validated else None
+        )
+        account_currency = next(iter(currencies)) if single_account_currency else None
+        has_evaluation = bool(ordered)
+
+        return {
+            "status": "VALIDATED" if all_validated else "NOT_VALIDATED",
+            "pnl_basis": (
+                "net_after_costs_and_slippage"
+                if all_validated else "gross_price_move_before_costs"
+            ),
+            "costs_applied": all_validated,
+            "slippage_applied": all_validated,
+            "model_version": MODEL_VERSION if has_evaluation else None,
+            "account_currency": account_currency,
+            "gross_pnl_account_currency": total_if_complete(
+                "gross_pnl_account_currency"
+            ),
+            "spread_cost_account_currency": total_if_complete(
+                "spread_cost_account_currency"
+            ),
+            "commission_cost_account_currency": total_if_complete(
+                "commission_cost_account_currency"
+            ),
+            "slippage_cost_account_currency": total_if_complete(
+                "slippage_cost_account_currency"
+            ),
+            "financing_cost_account_currency": total_if_complete(
+                "financing_cost_account_currency"
+            ),
+            "net_pnl_account_currency": net_pnl,
+            "net_pnl": net_pnl,
+            "net_pnl_verified": net_pnl is not None,
+            "cost_ledger": ledger,
+            "reasons": reasons,
+        }
 
     # =====================================
     # OPEN TRADE AT END
@@ -207,6 +351,12 @@ class BacktestEngine:
 
             profit_factor = 0.0
 
+        # The simulator currently has no verified transaction-cost model.
+        # Preserve the price-movement statistics for diagnostics, but never
+        # expose them as net/economic results that could pass OOS gates.
+        gross_capital = capital
+        gross_max_drawdown = max_drawdown
+
         # Prima "activity" era (buy+sell)/total*100: siccome ogni trade
         # e' sempre o BUY o SELL, questo era matematicamente sempre
         # uguale a 100, indipendentemente da quanto la strategia
@@ -242,6 +392,8 @@ class BacktestEngine:
 
         )
 
+        economic_validation = self._build_economic_summary()
+
         return {
 
             "total_trades": total,
@@ -254,11 +406,17 @@ class BacktestEngine:
 
             "sell": sell,
 
-            "wins": wins,
+            "wins": None,
 
-            "losses": losses,
+            "wins_before_costs": wins,
 
-            "win_rate": win_rate,
+            "losses": None,
+
+            "losses_before_costs": losses,
+
+            "win_rate": None,
+
+            "win_rate_before_costs": win_rate,
 
             "gross_profit": round(
 
@@ -276,7 +434,9 @@ class BacktestEngine:
 
             ),
 
-            "net_profit": round(
+            "net_profit": None,
+
+            "pnl_before_costs": round(
 
                 net_profit,
 
@@ -284,25 +444,45 @@ class BacktestEngine:
 
             ),
 
-            "capital": round(
+            "capital": None,
 
-                capital,
+            "capital_before_costs": round(
+
+                gross_capital,
+
+                2
+
+            ),
+
+            "roi": None,
+
+            "roi_before_costs": roi,
+
+            "profit_factor": None,
+
+            "profit_factor_before_costs": profit_factor,
+
+            "max_drawdown": None,
+
+            "max_drawdown_before_costs": round(
+
+                gross_max_drawdown,
 
                 2
 
             ),
 
-            "roi": roi,
+            # The generic simulator does not prove an account-currency unit.
+            "max_drawdown_unit": "unverified_pnl_units",
 
-            "profit_factor": profit_factor,
+            # The current execution path uses price movement multiplied by
+            # the generic position size. It has no verified spread,
+            # commission, slippage, financing, or currency-conversion ledger.
+            # Keep that limitation machine-readable so OOS validation cannot
+            # mistake gross simulated PnL for net economic performance.
+            "net_pnl": economic_validation["net_pnl_account_currency"],
 
-            "max_drawdown": round(
-
-                max_drawdown,
-
-                2
-
-            ),
+            "economic_validation": economic_validation,
 
             "activity": activity,
 
@@ -352,6 +532,8 @@ class BacktestEngine:
         self.open_trade = None
 
         self.total_bars = 0
+
+        self.economic_evaluations.clear()
 
         Logger.info(
 

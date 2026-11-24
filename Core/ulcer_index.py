@@ -45,7 +45,7 @@ class UlcerIndex:
 
             equity += float(
 
-                trade[7]
+                trade[9]
 
             )
 

@@ -3067,3 +3067,137 @@ Definizione e verifica offline dei requisiti dichiarati di provenienza delle evi
 
 ### Prossima fase
 Definire il successivo checkpoint secondo la roadmap ufficiale, completando progressivamente i requisiti di autenticità, integrità, binding e anti-replay, senza abilitare l'operatività reale.
+
+---
+
+## CHECKPOINT V10.4.7 — Broker Authentication Requirements
+Data: 23/11/2026
+
+### Implementazione
+- Creato Core/mt5_broker_authentication_requirements.py.
+- Creato Tests/test_mt5_broker_authentication_requirements.py.
+- Definiti AuthenticationRequirements, AuthenticationAssessment e AuthenticationStatus.
+- Implementata assess_authentication_requirements().
+- Valutati sei requisiti dichiarati: fonte autorevole, identità verificabile, integrità autenticata, binding di sessione, freschezza e policy anti-replay.
+- Distinti BLOCKED, REQUIREMENTS_INCOMPLETE e REQUIREMENTS_DECLARED.
+
+### Verifiche
+- Test dedicati V10.4.7: 16 passed.
+- Regressione V10.4.6 + V10.4.7: 49 passed.
+- Sintassi Python: PASS.
+- git diff --check: nessun errore mostrato; avvisi LF/CRLF su file preesistenti.
+- Regressione generale offline non ancora eseguita.
+
+### Sicurezza
+- I requisiti booleani sono dichiarazioni, non prove di autenticazione.
+- broker_verified=False e release_authorized=False in tutti gli esiti.
+- Nessuna fonte broker reale autenticata.
+- Nessuna connessione MT5, nessun ordine e nessuna integrazione nel percorso Live.
+- LIVE e DEMO trading rimangono disabilitati.
+- Nessuna modifica ai moduli V10.4.6 o ai backup.
+
+### Limitazioni e prossima fase
+- Identificare una fonte broker autorevole e un meccanismo di verifica indipendente.
+- Progettare verifica crittografica, binding e controlli temporali.
+- Definire un registro anti-replay persistente e affidabile.
+- Eseguire la regressione offline sicura, escludendo i due test MT5 vietati.
+- Mantenere separata ogni eventuale autorizzazione operativa.
+
+---
+
+## CHECKPOINT FTMO NEWS & SESSION GUARD V1
+Data: 24/11/2026
+Stato: OFFLINE PASS
+
+### Implementazione
+- Creato Core/ftmo_news_session_guard.py.
+- Creato Tests/test_ftmo_news_session_guard.py.
+- Introdotti RestrictedNewsEvent e RestrictionAssessment.
+- Implementata assess_news_restriction().
+- Implementata assess_session_restriction().
+- Distinte le fasi Challenge, Verification e Account.
+- Controllo finestra news di 2 minuti prima e dopo.
+- Controllo degli strumenti interessati dalle news.
+- Controllo della copertura temporale del calendario.
+- Blocco in presenza di calendario non verificato.
+- Controllo delle interruzioni di mercato superiori a 2 ore.
+- Introdotto buffer preventivo prima della chiusura.
+- Controllo degli orari e dei dati non validi.
+
+### Validazione
+- FTMO News & Session Guard: 26 passed.
+- FTMO 2-Step Risk: 49 passed.
+- Test mirati complessivi: 75 passed in 23.72s.
+- Regressione generale offline: 1188 passed.
+- Zero failed, zero errors, 3 warnings.
+- Durata regressione: 567.19s.
+- Sintassi Python: PASS.
+- git diff --check: exit code 0.
+- Prima regressione invalidata dalla directory temporanea
+  interna al progetto e da ulteriori timeout.
+- Regressione ripetuta con directory temporanea esterna:
+  PASS completo senza modificare le protezioni.
+- Esclusi Tests/test_mt5_connection.py e
+  Tests/test_demo_safety_gate.py.
+
+### Sicurezza
+- MODE = DEMO.
+- MT5_DEMO_TRADING_ENABLED = False.
+- InpEnableTrading = false nel sorgente EA.
+- MAX_RISK = 1.0.
+- MAX_DAILY_LOSS_PERCENT = 3.0.
+- MAX_CONSECUTIVE_LOSSES = 4.
+- release_authorized=False in tutti gli esiti.
+- Nessuna autorizzazione operativa.
+- Nessuna integrazione nel percorso Live.
+- Nessuna modifica alle protezioni MT5.
+- I flag di verifica sono dichiarazioni, non autenticazione.
+
+### Git
+- Branch: fix/mt5-sync-safety-20261031.
+- HEAD verificato: 38d9eac.
+- Nuovi file FTMO non ancora tracciati.
+- Staging vuoto prima dell'aggiornamento documentale.
+- Nessun commit e nessun push effettuato.
+
+### Limitazioni e prossime fasi
+- Verificare e mantenere aggiornate le regole ufficiali FTMO.
+- Acquisire calendario economico da fonte autorevole.
+- Autenticare calendario e orari delle sessioni.
+- Validare freschezza, completezza e mapping dei simboli.
+- Implementare controllo delle pratiche di gap trading.
+- Completare gestione preventiva delle posizioni aperte.
+- Gestire il rischio di esecuzione SL/TP durante le news.
+- Integrare FTMO Risk e News Guard nel Trading Guard.
+- Mantenere separati i limiti interni e quelli FTMO.
+- Eseguire test integrati prima di qualsiasi autorizzazione.
+- Proseguire il percorso MT5 Broker Authentication.
+- LIVE e DEMO automatico devono rimanere disabilitati.
+- La conformita FTMO operativa completa non e ancora validata.
+
+---
+
+## CHECKPOINT 2026-11-24 - FINAL OFFLINE CONSOLIDATION
+
+- Branch: fix/mt5-sync-safety-20261031
+- Base HEAD: 38d9eac
+- File preparati nello staging: 128
+- Validazione sintattica Python: 404 file PASS
+- Controllo credenziale storica: 520 file, zero corrispondenze
+- Diff check staging: PASS
+- Prima regressione finale: 1186 passed, 2 failed per timeout.
+- Ripetizione mirata: 2 passed in 7.28s.
+- Regressione conclusiva: 1188 passed, 3 warnings in 383.98s.
+- Exit code pytest: 0.
+- Modulo MT5 Opening Integration eseguito con precedenza.
+- Nessuna modifica ai timeout o alle asserzioni.
+- Causa dei timeout intermittenti non definitivamente identificata.
+- Esclusi test_mt5_connection.py e test_demo_safety_gate.py.
+- MODE=DEMO.
+- MT5_DEMO_TRADING_ENABLED=False.
+- EA InpEnableTrading=false.
+- LIVE e DEMO automatico non autorizzati.
+- Nessuna autorizzazione operativa deriva dai test.
+- Push sospeso in attesa di verifica revoca credenziale storica.
+- Prossimo passo: backup finale e autorizzazione commit locale.
+- Successiva fase tecnica: autenticazione broker e integrazione FTMO secondo roadmap.

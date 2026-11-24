@@ -33,7 +33,7 @@ class ProfitToDrawdown:
 
         for trade in reversed(trades):
 
-            pnl = float(trade[7])
+            pnl = float(trade[9])
 
             equity += pnl
 

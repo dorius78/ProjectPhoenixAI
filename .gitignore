@@ -41,3 +41,33 @@ desktop.ini
 # ========================================
 
 Config/mt5_credentials.py
+# ========================================
+# PHOENIX - LOCAL SAFETY AND BACKUPS
+# ========================================
+
+Config/mt5_credentials.py.*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.bak
+*.tmp
+*.bak.*
+*.tmp.*
+
+# ========================================
+# PHOENIX - LOCAL TEST ARTIFACTS
+# ========================================
+
+.pytest_cache/
+.pytest-*/
+.pytest-tmp/
+.venv_*/
+.phoenix_checkpoints/
+.release_artifacts/
+.staged-second-commit-validation*/
+PHOENIX_MT5_DIFF.txt
+
+# PHOENIX - HISTORICAL LOCAL PATCH
+/phoenix_position_ticket_fix.ps1

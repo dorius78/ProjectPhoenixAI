@@ -653,7 +653,7 @@ Non condividere mai questo file, non caricarlo su GitHub
 MT5_LOGIN = 62135893
 
 # Password del conto MT5 (quella "Trader")
-MT5_PASSWORD = "qx0pmjtG-u"
+MT5_PASSWORD = "REDACTED_CREDENTIAL"
 
 # Nome del server del broker
 MT5_SERVER = "PepperstoneUK-Demo"

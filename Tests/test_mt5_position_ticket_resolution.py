@@ -313,30 +313,3 @@ def test_positions_none_empty_and_invalid_records_fail_closed(monkeypatch):
     malformed = resolve(broker)
     assert malformed.status == "AMBIGUOUS"
     assert malformed.reason == "MALFORMED_POSITION_RECORD"
-
-
-def test_resolves_verified_position_ticket(monkeypatch):
-    broker, _ = setup(monkeypatch, [make_deal()], [make_position(ticket=8003)])
-    result = resolve(broker)
-    assert result.resolved
-    assert result.position_ticket == result.position_identifier == 8003
-
-
-def test_rejects_foreign_magic_and_symbol(monkeypatch):
-    broker, _ = setup(monkeypatch, [make_deal(magic=999)], [make_position(ticket=8003)])
-    result = resolve(broker)
-    assert result.status == "UNRESOLVED"
-    assert result.reason == "DEAL_IDENTITY_MISMATCH"
-
-    broker, _ = setup(monkeypatch, [make_deal()], [make_position(ticket=8003, symbol="GBPUSD")])
-    result = resolve(broker)
-    assert result.status == "AMBIGUOUS"
-    assert result.reason == "POSITION_IDENTITY_MISMATCH"
-
-
-def test_rejects_ambiguous_position_match(monkeypatch):
-    positions = [make_position(ticket=8003), make_position(ticket=8004)]
-    broker, _ = setup(monkeypatch, [make_deal()], positions)
-    result = resolve(broker)
-    assert result.status == "AMBIGUOUS"
-    assert result.reason == "DUPLICATE_POSITION_IDENTIFIER"

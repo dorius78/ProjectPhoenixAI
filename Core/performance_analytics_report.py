@@ -31,9 +31,9 @@ class PerformanceAnalyticsReport:
 
         print()
 
-        print("Win Rate         :", risk["win_rate"], "%")
+        print("Win Rate su PnL registrato :", risk["win_rate"], "%")
         print("Win/Loss Ratio   :", data["winloss"])
-        print("Profit Factor    :", risk["profit_factor"])
+        print("Profit Factor su PnL registrato :", risk["profit_factor"])
         print("Sharpe Ratio     :", data["sharpe"])
         print("Sortino Ratio    :", data["sortino"])
         print("Calmar Ratio     :", data["calmar"])
@@ -48,7 +48,7 @@ class PerformanceAnalyticsReport:
 
         print("Gross Profit     :", data["gross_profit"])
         print("Gross Loss       :", data["gross_loss"])
-        print("Profitto Netto   :", data["net_profit"])
+        print("PnL registrato (costi non verificati) :", data["net_profit"])
         print("Best Trade       :", data["best_trade"])
         print("Worst Trade      :", data["worst_trade"])
         print("Media Trade      :", data["average_trade"])
@@ -61,7 +61,7 @@ class PerformanceAnalyticsReport:
 
         print()
 
-        print("ROI              :", data["roi"], "%")
+        print("ROI su PnL registrato :", data["roi"], "%")
         print("Equity           :", round(data["equity"], 2))
         print("Drawdown Max     :", round(data["drawdown"], 2))
 

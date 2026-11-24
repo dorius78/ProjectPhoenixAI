@@ -7,14 +7,17 @@ Versione 19.0
 """
 
 from Logs.logger import Logger
+from uuid import uuid4
 
 from Data.market_data import MarketData
 from Data.candle_manager import CandleManager
+from Data.market_provider import MarketProvider
 
 from Database.database_manager import DatabaseManager
 
 from Core.analysis_engine import AnalysisEngine
 from Core.backtest_engine import BacktestEngine
+from Core.backtest_economic_adapter import BacktestEconomicAdapter
 from Core.strategy_discovery import StrategyDiscovery
 from Core.strategy_validator import StrategyValidator
 from Core.learning_engine import LearningEngine
@@ -33,6 +36,8 @@ from Config import settings
 from Config.settings import (
     INTERVAL,
     MODE,
+    MT5_DEMO_SERVER,
+    SUPPORTED_MT5_SYMBOLS,
     LIVE_DATABASE,
     BACKTEST_DATABASE
 )
@@ -63,9 +68,9 @@ class CoreSystem:
         self.execution = ExecutionEngine()
 
         self.backtest = BacktestEngine()
+        self.backtest_economic_adapter = BacktestEconomicAdapter()
         self.strategy_discovery = StrategyDiscovery()
         self.strategy_validator = StrategyValidator()
-        self.learning_engine = LearningEngine()
         self.market_research = MarketResearch()
         self.pattern_analysis = PatternAnalysis()
         self.market_regime_analysis = MarketRegimeAnalysis()
@@ -77,6 +82,17 @@ class CoreSystem:
 
         self.backtest_database = DatabaseManager(
             BACKTEST_DATABASE
+        )
+
+        approved_learning_policy = settings.STRATEGY_VALIDATION_POLICY
+        learning_database = (
+            self.live_database
+            if approved_learning_policy is not None
+            else None
+        )
+        self.learning_engine = LearningEngine(
+            learning_database,
+            policy=approved_learning_policy,
         )
 
         # =====================================
@@ -189,7 +205,7 @@ class CoreSystem:
 
                 symbol,
 
-                period="5d",
+                period="3mo",
 
                 interval=INTERVAL
 
@@ -294,15 +310,12 @@ class CoreSystem:
 
         symbols = self.scanner.get_symbols()
 
-        # E70: per il percorso autonomo verso MT5 DEMO
-        # consideriamo solo gli strumenti presenti nella
-        # mappa ufficiale Yahoo Finance -> MT5.
-        from Config.mt5_credentials import SYMBOL_MAP
-
+        # Restrict autonomous selection to the approved canonical universe;
+        # do not load local credential files to obtain symbol mappings.
         mt5_symbols = [
             symbol
             for symbol in symbols
-            if symbol in SYMBOL_MAP
+            if symbol in SUPPORTED_MT5_SYMBOLS
         ]
 
         Logger.info(
@@ -315,7 +328,7 @@ class CoreSystem:
 
                 data = self.candles.get_candles(
                     symbol,
-                    period="5d",
+                    period="3mo",
                     interval=INTERVAL
                 )
 
@@ -381,7 +394,7 @@ class CoreSystem:
         # E69: selezione autonoma del miglior mercato.
         # Se il simbolo non viene fornito, Phoenix lo seleziona
         # automaticamente tramite Market Scanner.
-        if not symbol:
+        if not symbol and str(MODE).upper() != "DEMO":
             symbol = self.select_best_market()
 
             if not symbol:
@@ -422,7 +435,7 @@ class CoreSystem:
             "Nessun conto reale autorizzato."
         )
 
-        broker = MT5Broker()
+        broker = MT5Broker(use_existing_terminal=True)
 
         if not broker.connect():
 
@@ -461,7 +474,7 @@ class CoreSystem:
                 )
                 return
 
-            if server.casefold() != "tentrade-server":
+            if server.casefold() != MT5_DEMO_SERVER.casefold():
                 Logger.warning(
                     f"SERVER MT5 NON AUTORIZZATO: {server}. "
                     "TRADING BLOCCATO."
@@ -472,6 +485,30 @@ class CoreSystem:
                 f"Conto MT5 DEMO verificato: server {server}"
             )
 
+            # Use the same verified DEMO feed for scanning and position
+            # management that the broker will use for execution.
+            mt5_market_provider = MarketProvider(use_mt5=True)
+            if not mt5_market_provider.connect():
+                Logger.warning(
+                    "Provider dati MT5 non verificato sul conto DEMO. "
+                    "Trading annullato."
+                )
+                return
+            self.market.provider = mt5_market_provider
+            self.candles.provider = mt5_market_provider
+
+            if not symbol:
+                symbol = self.select_best_market()
+                if not symbol:
+                    Logger.warning(
+                        "Nessuna opportunita' valida trovata dopo "
+                        "la verifica DEMO. Trading annullato."
+                    )
+                    return
+                Logger.success(
+                    f"Mercato selezionato autonomamente: {symbol}"
+                )
+
             demo_engine = LiveTradingEngine(
                 self.candles,
                 self.analysis,
@@ -479,7 +516,8 @@ class CoreSystem:
                 self.position_controller,
                 self.portfolio,
                 self.backtest,
-                self.database
+                self.database,
+                symbol_selector=self.select_best_market,
             )
 
             demo_engine.start(
@@ -564,13 +602,36 @@ class CoreSystem:
     # BACKTEST
     # =====================================
 
-    def run_backtest(self, symbol="BTC-USD", period="3mo", interval=INTERVAL):
+    def run_backtest(
+        self,
+        symbol="BTC-USD",
+        period="3mo",
+        interval=INTERVAL,
+        start_utc=None,
+        end_utc=None,
+        use_mt5=False,
+    ):
 
         Logger.section("BACKTEST")
 
         Logger.info(f"Backtest {symbol} ({period} - {interval})")
 
-        data = self.candles.get_backtest_data(symbol, period=period, interval=interval)
+        if (start_utc is None) != (end_utc is None):
+            raise ValueError("start_utc and end_utc must be supplied together")
+
+        data_provider = MarketProvider(use_mt5=True) if use_mt5 else None
+        data_kwargs = {"period": period, "interval": interval}
+        if data_provider is not None:
+            data_kwargs["provider"] = data_provider
+        if start_utc is not None:
+            data_kwargs["start_utc"] = start_utc
+            data_kwargs["end_utc"] = end_utc
+
+        try:
+            data = self.candles.get_backtest_data(symbol, **data_kwargs)
+        finally:
+            if data_provider is not None:
+                data_provider.disconnect()
 
         if data is None or len(data) < 100:
             Logger.warning("Dati insufficienti per il backtest (servono almeno 100 candele).")
@@ -673,6 +734,17 @@ class CoreSystem:
 
                     self.backtest_database.save_trade(trade)
                     self.backtest.add_trade(trade)
+                    economic_adapter = getattr(
+                        self,
+                        "backtest_economic_adapter",
+                        None,
+                    ) or BacktestEconomicAdapter()
+                    trade_index = len(self.backtest.history) - 1
+                    economic_evaluation = economic_adapter.evaluate_trade(trade)
+                    self.backtest.record_economic_evaluation(
+                        trade_index,
+                        economic_evaluation,
+                    )
                     self.portfolio.update_balance(report["pnl"])
                     self.portfolio.remove(report["symbol"])
 
@@ -891,7 +963,11 @@ class CoreSystem:
 
     def learn_strategy_result(self, strategy, result, criteria):
         validation = self.validate_strategy_result(result, criteria)
-        learning = self.learning_engine.learn(strategy, validation)
+        learning = self.learning_engine.learn(
+            strategy,
+            validation,
+            policy=self.strategy_validator.approved_policy,
+        )
         return {
             "validation": validation,
             "learning": learning
@@ -917,7 +993,8 @@ class CoreSystem:
             validated.append({
                 "strategy": strategy,
                 "result": result,
-                "validation": validation
+                "validation": validation,
+                "criteria": criteria
             })
 
         return validated
@@ -935,17 +1012,20 @@ class CoreSystem:
             if not isinstance(item, dict):
                 continue
 
-            validation = item.get("validation", {})
+            strategy = item.get("strategy", {})
+            result = item.get("result", {})
+            criteria = item.get("criteria")
 
+            # Never trust a caller-supplied {valid: True} flag. Re-run the
+            # result through this CoreSystem's currently approved policy.
+            validation = self.validate_strategy_result(result, criteria)
             if validation.get("valid") is not True:
                 continue
 
-            strategy = item.get("strategy", {})
-            result = item.get("result", {})
-
             learning = self.learning_engine.learn(
                 strategy,
-                validation
+                validation,
+                policy=self.strategy_validator.approved_policy,
             )
 
             learned.append({
@@ -986,6 +1066,10 @@ class CoreSystem:
     ):
 
         Logger.section("STRATEGY DISCOVERY")
+
+        # Reject attempts to tune runtime/security settings before allocating
+        # databases or mutating the shared settings module.
+        self.strategy_discovery.validate_parameter_space(parameter_space)
 
         candidates = self.strategy_discovery.generate_candidates(
             parameter_space
@@ -1069,4 +1153,21 @@ class CoreSystem:
             metric=metric
         )
 
+        run_id = str(uuid4())
+        for item in ranked:
+            item["discovery_run_id"] = run_id
+        # Discovery artifacts are persisted only in the BACKTEST database. They
+        # never update active settings or enable LearningEngine promotion.
+        self.backtest_database.save_strategy_discovery_run(run_id, ranked)
+
         return ranked
+
+    def load_strategy_discovery_runs(self, include_rolled_back=False):
+        return self.backtest_database.load_strategy_discovery_runs(
+            include_rolled_back=include_rolled_back
+        )
+
+    def rollback_strategy_discovery_run(self, run_id, reason="Manual rollback"):
+        return self.backtest_database.rollback_strategy_discovery_run(
+            run_id, reason=reason
+        )

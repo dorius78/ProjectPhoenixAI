@@ -3,11 +3,13 @@
 import pandas as pd
 
 from Core.core_system import CoreSystem
+from Core import core_system as core_system_module
 from Core.backtest_engine import BacktestEngine
 from Core.portfolio_manager import PortfolioManager
 from Core.position_controller import PositionController
 from Database.database_manager import DatabaseManager
 from Execution.execution_engine import ExecutionEngine
+from datetime import datetime, timezone
 
 
 def test_core_backtest_closes_and_persists_trade_with_regime():
@@ -119,7 +121,50 @@ def test_core_backtest_closes_and_persists_trade_with_regime():
         assert row[3] == "TRENDING"
 
         assert stats is not None
+        assert stats["economic_validation"]["status"] == "NOT_VALIDATED"
+        assert stats["economic_validation"]["cost_ledger"][0]["net_pnl"] is None
+        assert stats["net_pnl"] is None
         assert core.position_controller.has_position() is False
 
     finally:
         database.connection.close()
+
+
+def test_core_mt5_date_range_backtest_disconnects_provider(monkeypatch):
+    captured = {}
+
+    class FakeProvider:
+        def disconnect(self):
+            captured["disconnected"] = True
+
+    provider = FakeProvider()
+    monkeypatch.setattr(
+        core_system_module,
+        "MarketProvider",
+        lambda use_mt5: captured.setdefault("use_mt5", use_mt5) and provider,
+    )
+
+    def load_data(symbol, **kwargs):
+        captured["symbol"] = symbol
+        captured["kwargs"] = kwargs
+        return None
+
+    core = CoreSystem.__new__(CoreSystem)
+    core.candles = SimpleNamespace(get_backtest_data=load_data)
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2025, 2, 1, tzinfo=timezone.utc)
+
+    result = core.run_backtest(
+        symbol="EURUSD",
+        start_utc=start,
+        end_utc=end,
+        use_mt5=True,
+    )
+
+    assert result is None
+    assert captured["use_mt5"] is True
+    assert captured["symbol"] == "EURUSD"
+    assert captured["kwargs"]["provider"] is provider
+    assert captured["kwargs"]["start_utc"] == start
+    assert captured["kwargs"]["end_utc"] == end
+    assert captured["disconnected"] is True

@@ -32,7 +32,9 @@ class ReportService:
 
         statistics,
 
-        prefix="performance_report"
+        prefix="performance_report",
+
+        metadata=None
 
     ):
 
@@ -78,6 +80,8 @@ class ReportService:
 
             prefix + ".pdf",
 
-            statistics
+            statistics,
+
+            metadata
 
         )

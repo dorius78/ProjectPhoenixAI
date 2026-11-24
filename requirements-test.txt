@@ -1,0 +1,3 @@
+# Test environment uses the same runtime dependencies as the 1.0 release.
+-r requirements-release.txt
+pytest==9.1.1

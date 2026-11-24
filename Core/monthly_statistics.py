@@ -35,7 +35,7 @@ class MonthlyStatistics:
 
         for trade in trades:
 
-            close_time = str(trade[11])
+            close_time = str(trade[13])
 
             if len(close_time) >= 7:
 
@@ -45,7 +45,7 @@ class MonthlyStatistics:
 
                 month = "N/A"
 
-            pnl = float(trade[7])
+            pnl = float(trade[9])
 
             months[month] += pnl
 

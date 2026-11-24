@@ -66,7 +66,10 @@ class CandleManager:
         self,
         symbol,
         period,
-        interval
+        interval,
+        provider=None,
+        start_utc=None,
+        end_utc=None,
     ):
 
         try:
@@ -76,11 +79,12 @@ class CandleManager:
                 f"{symbol} ({period} - {interval})"
             )
 
-            data = self.provider.provider.get_historical_data(
-                symbol,
-                period=period,
-                interval=interval
-            )
+            source = provider or self.provider
+            history_kwargs = {"period": period, "interval": interval}
+            if start_utc is not None or end_utc is not None:
+                history_kwargs["start_utc"] = start_utc
+                history_kwargs["end_utc"] = end_utc
+            data = source.get_historical_data(symbol, **history_kwargs)
 
             if data is None or data.empty:
 
@@ -129,13 +133,19 @@ class CandleManager:
         self,
         symbol,
         period="1y",
-        interval="1h"
+        interval="1h",
+        provider=None,
+        start_utc=None,
+        end_utc=None,
     ):
 
         return self._download(
             symbol,
             period,
-            interval
+            interval,
+            provider=provider,
+            start_utc=start_utc,
+            end_utc=end_utc,
         )
 
     # =====================================

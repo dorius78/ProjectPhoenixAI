@@ -1,0 +1,3 @@
+# Combined Phoenix AI 1.0 runtime: core, dashboard, and optional MT5 adapter.
+-r requirements-dashboard.txt
+-r requirements-mt5.txt

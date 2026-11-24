@@ -27,6 +27,13 @@ MODE = "DEMO"          # DEMO / LIVE
 # Lasciare False finch? tutti i controlli non sono verificati.
 MT5_DEMO_TRADING_ENABLED = False
 
+# Server required when attaching to an already authenticated MT5 terminal.
+MT5_DEMO_SERVER = "TenTrade-Server"
+
+# TenTrade market-watch time is UTC+2 on 05/11/2026; server rollover docs
+# use GMT+3. Europe/Nicosia models the observed winter/summer offsets.
+MT5_SERVER_TIMEZONE = "Europe/Nicosia"
+
 # ======================================
 # MERCATO
 # ======================================

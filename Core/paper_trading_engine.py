@@ -1,7 +1,10 @@
 from Core.position_controller import PositionController
 from Core.portfolio_manager import PortfolioManager
+from Core.ordinary_account_risk import assess_ordinary_position
 from Database.database_manager import DatabaseManager
 from datetime import datetime
+from decimal import Decimal, DecimalException
+from math import isfinite
 
 
 class PaperTradingEngine:
@@ -18,6 +21,68 @@ class PaperTradingEngine:
         # anche senza database esplicito.
         self.database = database
 
+    def open_ordinary_trade(
+        self, *, side, entry, stop_loss, take_profit, symbol,
+        day_start_equity, risk_per_trade_percent, daily_loss_percent,
+        units_per_lot, estimated_cost_per_lot, minimum_volume, maximum_volume, volume_step,
+        timestamp=None,
+    ):
+        """Size and open a paper position with a linear account-currency payoff.
+
+        Prices are denominated in account currency per unit. The estimate
+        includes costs for sizing and for the simulated closing result.
+        """
+        if self.mode != "PAPER":
+            raise RuntimeError("PaperTradingEngine non è in modalità PAPER.")
+
+        if self.has_position() or side not in ("BUY", "SELL"):
+            return None
+
+        if not all(isinstance(value, Decimal) and value.is_finite() and value > 0
+                   for value in (entry, stop_loss, take_profit, units_per_lot)):
+            return None
+
+        if (not isinstance(estimated_cost_per_lot, Decimal)
+                or not estimated_cost_per_lot.is_finite() or estimated_cost_per_lot < 0):
+            return None
+
+        if not (stop_loss < entry < take_profit if side == "BUY" else take_profit < entry < stop_loss):
+            return None
+
+        try:
+            assessment = assess_ordinary_position(
+                equity=Decimal(str(self.get_equity())),
+                day_start_equity=day_start_equity,
+                risk_per_trade_percent=risk_per_trade_percent,
+                daily_loss_percent=daily_loss_percent,
+                loss_per_lot=abs(entry - stop_loss) * units_per_lot + estimated_cost_per_lot,
+                minimum_volume=minimum_volume,
+                maximum_volume=maximum_volume,
+                volume_step=volume_step,
+            )
+            if assessment is None:
+                return None
+            size = float(assessment.volume * units_per_lot)
+            costs = float(assessment.volume * estimated_cost_per_lot)
+            entry_price, stop_price, target_price = map(float, (entry, stop_loss, take_profit))
+        except (DecimalException, OverflowError):
+            return None
+
+        if not all(isfinite(value) and value > 0 for value in (size, entry_price, stop_price, target_price)):
+            return None
+        if not isfinite(costs):
+            return None
+        if not (stop_price < entry_price < target_price if side == "BUY"
+                else target_price < entry_price < stop_price):
+            return None
+
+        position = self.open_trade(
+            side, entry_price, stop_price, target_price, symbol, size, timestamp=timestamp,
+        )
+        if position is not None:
+            position["paper_estimated_cost"] = costs
+        return position
+
     # =====================================
     # APERTURA PAPER POSITION
     # =====================================
@@ -29,7 +94,8 @@ class PaperTradingEngine:
         stop_loss,
         take_profit,
         symbol,
-        size
+        size,
+        *, timestamp=None,
     ):
 
         if self.mode != "PAPER":
@@ -46,7 +112,8 @@ class PaperTradingEngine:
             stop_loss=stop_loss,
             take_profit=take_profit,
             symbol=symbol,
-            size=size
+            size=size,
+            timestamp=timestamp,
         )
 
         if not opened:
@@ -67,11 +134,15 @@ class PaperTradingEngine:
 
     def update_price(
         self,
-        current_price
+        current_price,
+        *, timestamp=None, high=None, low=None,
     ):
 
         position = self.position_controller.update(
-            current_price=current_price
+            current_price=current_price,
+            timestamp=timestamp,
+            high=high,
+            low=low,
         )
 
         if position is None:
@@ -87,6 +158,12 @@ class PaperTradingEngine:
                     0
                 )
             )
+
+            if "paper_estimated_cost" in position:
+                position["paper_gross_pnl"] = pnl
+                pnl = round(pnl - position["paper_estimated_cost"], 6)
+                for field in ("current_profit", "pnl", "profit", "result"):
+                    position[field] = pnl
 
             self.portfolio.update_balance(
                 pnl
@@ -163,7 +240,7 @@ class PaperTradingEngine:
                     "current_price"
                 )
 
-                trade_record["close_time"] = datetime.now()
+                trade_record["close_time"] = timestamp if timestamp is not None else datetime.now()
 
                 trade_record["reason"] = (
                     position.get(

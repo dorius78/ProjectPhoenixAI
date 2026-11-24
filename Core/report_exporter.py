@@ -154,7 +154,9 @@ class ReportExporter:
 
         filename,
 
-        statistics
+        statistics,
+
+        metadata=None
 
     ):
 
@@ -162,7 +164,9 @@ class ReportExporter:
 
             filename,
 
-            statistics
+            statistics,
+
+            metadata
         )
 
     def export_all(
@@ -173,7 +177,9 @@ class ReportExporter:
 
         statistics,
 
-        lines
+        lines,
+
+        metadata=None
 
     ):
 
@@ -213,6 +219,8 @@ class ReportExporter:
 
             filename + ".pdf",
 
-            statistics
+            statistics,
+
+            metadata
 
         )

@@ -35,7 +35,7 @@ class EquityCurve:
 
         for trade in trades:
 
-            equity += float(trade[7])
+            equity += float(trade[9])
 
             curve.append(
 
