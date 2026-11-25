@@ -1,3 +1,5 @@
 # Core data provider. Aligned with the verified dashboard runtime profile.
 pandas==3.1.0
 yfinance==1.5.2
+# Offline broker signature verification.
+cryptography==50.0.2

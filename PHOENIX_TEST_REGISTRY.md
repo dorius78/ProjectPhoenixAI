@@ -975,3 +975,130 @@ Stato: OFFLINE PASS
 - Push sospeso in attesa di verifica revoca credenziale storica.
 - Prossimo passo: backup finale e autorizzazione commit locale.
 - Successiva fase tecnica: autenticazione broker e integrazione FTMO secondo roadmap.
+
+
+## V10.4.8 - Offline Broker Evidence Consolidation
+Date: 2026-11-25
+Branch: fix/mt5-sync-safety-20261031
+Base commit: f202891
+
+### Implemented modules
+- Core/mt5_broker_signed_payload.py
+- Core/mt5_broker_signature_verifier.py
+- Core/mt5_broker_trust_registry.py
+- Core/mt5_broker_signature_assessment.py
+- Core/mt5_broker_challenge_binding.py
+- Core/mt5_broker_evidence_pipeline.py
+- Database/mt5_broker_challenge_store.py
+
+Seven corresponding test modules were added.
+
+### Technical achievements
+- Deterministic canonical evidence payload.
+- Ed25519 signature verification.
+- Declared key registry with validity and revocation checks.
+- Evidence freshness and session identity binding.
+- Random challenge nonce with 60-second lifetime.
+- Evidence content digest verification.
+- Persistent SQLite nonce and reference consumption.
+- Transactional replay rejection and concurrency tests.
+- SQLite schema version 2.
+- Explicit replacement rejection triggers.
+- Four additional replacement protection test cases.
+
+### Dependency validation
+- Windows / Python 3.14.6.
+- Independent virtual environment.
+- cryptography==50.0.2.
+- 51 pinned packages.
+- Dependency comparison: zero differences.
+- pip check: no broken requirements.
+- Official test dependency lock updated.
+
+### Validation evidence
+- Full offline regression before schema hardening:
+  1488 passed, 3 warnings, 450.69 seconds.
+- Targeted regression after schema hardening:
+  128 passed, 23.74 seconds.
+- Full regression of the final hardened state remains pending.
+- Expected final test count: 1492, not yet certified.
+- The earlier temporary-directory failure was resolved
+  without weakening production safety checks.
+- Prohibited MT5 connection and demo safety tests excluded.
+
+### Safety state
+- MODE = DEMO.
+- MT5_DEMO_TRADING_ENABLED = False.
+- EA InpEnableTrading = false.
+- MAX_RISK = 1.0.
+- MAX_DAILY_LOSS_PERCENT = 3.0.
+- MAX_CONSECUTIVE_LOSSES = 4.
+- STRATEGY_VALIDATION_POLICY = None.
+- broker_verified = False.
+- release_authorized = False.
+- No operational broker authentication established.
+- No automated trading authorization.
+- No MT5 connection or real credentials used.
+
+### Remaining limitations
+- Independent authoritative broker identity is unresolved.
+- Declared keys do not establish broker authority.
+- Trusted external time is not established.
+- Complete archive rollback or replacement is not detected
+  by an independent continuity anchor.
+- Schema version 1 archives are not automatically migrated.
+- Direct storage access does not verify signatures.
+- Synthetic evidence must never authorize trading.
+- No push until historical credential revocation is verified.
+
+### Evidence hashes
+Full regression log SHA256:
+CD58E248BABDC00E1DF420035108E673F99ED28347D0C22622E627D965814615
+
+Full regression XML SHA256:
+76B919C4975D9CC95A8FCE3B800B1113442A5E86FDEA4FF0F29737C001298778
+
+Targeted regression log SHA256:
+26BBB843DC2012F784BFD75D713B8207CA30006B94A125CAB27163034A6124FC
+
+Official dependency lock SHA256:
+97A8BE79E7D2BB7F8961D1F42B48B8887D45103E338C7127E26B466F23DB66CE
+
+
+## V10.4.8 - Final Offline Regression PASS
+
+Date: 2026-11-25
+Base commit: f202891
+
+- Final hardened-state regression: 1492 passed.
+- Failures: 0.
+- Errors: 0.
+- Skipped: 0.
+- Warnings: 3, non-blocking Streamlit/Pandas deprecations.
+- Duration: 463.97 seconds.
+- JUnit XML duration: 463.829 seconds.
+- Test files: 101.
+- Python: 3.14.6.
+- Independent environment: PASS.
+- Safety flags: PASS.
+- Dependency validation: PASS.
+- Git diff check: PASS.
+
+Regression evidence:
+
+Log SHA256:
+D973FB864F681CBEE3B1414A8BD3CB8C8C62783FA23C265A3EEC201715A205B9
+
+XML SHA256:
+ABA4E6BB69A13A6E3115D30849BC5928EC12F01A1472BC31C1056418AC5624E9
+
+The final regression supersedes the earlier pending
+regression status for V10.4.8.
+
+Broker authority remains unverified.
+Independent archive continuity remains unresolved.
+LIVE and automated DEMO remain disabled.
+Trading release is not authorized.
+
+Next: verified backup and authorized local Git commit.
+Remote push remains blocked pending credential revocation.

@@ -1,4 +1,12 @@
-# Verified Windows/Python 3.14.6 test environment; generated 2026-11-18 from the clean release-candidate venv.
+# PROJECT PHOENIX AI
+# Windows / Python 3.14.6 test dependency lock
+# V10.4.8 - validated 2026-11-25
+# Independent virtual environment: 51 pinned packages.
+# Full offline regression before schema hardening: 1488 passed.
+# Targeted regression after schema hardening: 128 passed.
+# Dependency comparison: zero differences.
+# No broker authentication or trading authorization.
+
 altair==6.3.0
 anyio==4.16.0
 attrs==26.1.0
@@ -8,6 +16,7 @@ cffi==2.1.1
 charset-normalizer==3.5.2
 click==8.5.1
 colorama==0.4.6
+cryptography==50.0.2
 curl_cffi==0.17.0
 h11==0.16.0
 idna==3.20
