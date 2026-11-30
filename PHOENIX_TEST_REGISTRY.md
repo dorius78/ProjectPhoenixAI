@@ -1258,3 +1258,28 @@ End-to-end Bridge validation remains pending.
 Full offline regression: NOT EXECUTED.
 Broker authority: NOT VERIFIED.
 RELEASE AUTHORIZED: FALSE.
+
+## V10.4.9 - FINAL OFFLINE VALIDATION - 2026-11-30
+
+- Full offline regression: 2191 passed, zero failures.
+- Duration: 672.34 seconds.
+- Pytest exit code: 0.
+- Bridge end-to-end lifecycle: 6/6 passed.
+- Integrated daily rollover: 4/4 passed.
+- MT5 connection and demo safety gate tests excluded.
+- MODE: DEMO.
+- MT5_DEMO_TRADING_ENABLED: False.
+- RELEASE AUTHORIZED: FALSE.
+- Regression report file verified: YES.
+
+### Final regression evidence
+
+- Previous V10.4.8 regression: 1492 passed.
+- Current V10.4.9 regression: 2191 passed.
+- Difference in reported test totals: 699.
+- Tests/test_paper_bridge_end_to_end.py: 10 scenarios.
+- BUY/SELL profit, loss and break-even settlement.
+- Daily rollover, invalid balance, active position and interruption.
+- Evidence is based on the observed terminal result.
+- Synthetic fixtures do not establish broker authority.
+- Operational trading tests remain excluded.
