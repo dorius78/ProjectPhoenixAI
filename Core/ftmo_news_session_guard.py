@@ -45,6 +45,7 @@ def assess_news_restriction(
     calendar_verified: bool,
     calendar_valid_from: datetime,
     calendar_valid_until: datetime,
+    phoenix_policy: bool = False,
 ) -> RestrictionAssessment:
 
     if not isinstance(phase, FTMOPhase):
@@ -55,7 +56,10 @@ def assess_news_restriction(
     if now is None or not isinstance(symbol, str) or not symbol.strip():
         return RestrictionAssessment(True, "INVALID_INPUT")
 
-    if phase is not FTMOPhase.ACCOUNT:
+    if type(phoenix_policy) is not bool:
+        return RestrictionAssessment(True, "INVALID_NEWS_POLICY")
+
+    if not phoenix_policy and phase is not FTMOPhase.ACCOUNT:
         return RestrictionAssessment(False, "PHASE_EXEMPT")
 
     if calendar_verified is not True:
@@ -63,7 +67,17 @@ def assess_news_restriction(
 
     start = _utc(calendar_valid_from)
     end = _utc(calendar_valid_until)
-    window = timedelta(minutes=2)
+    minutes = 2
+
+    if phoenix_policy:
+        from Config.settings import PHOENIX_NEWS_WINDOW_MINUTES
+
+        minutes = PHOENIX_NEWS_WINDOW_MINUTES
+
+        if type(minutes) is not int or not 15 <= minutes <= 1440:
+            return RestrictionAssessment(True, "INVALID_NEWS_POLICY")
+
+    window = timedelta(minutes=minutes)
 
     if (
         start is None

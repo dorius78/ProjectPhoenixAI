@@ -1102,3 +1102,159 @@ Trading release is not authorized.
 
 Next: verified backup and authorized local Git commit.
 Remote push remains blocked pending credential revocation.
+
+
+---
+
+## V10.4.9 - INTERMEDIATE CHECKPOINT B.38
+
+Date: 2026-11-25
+
+### Consolidated targeted validation
+
+- Result: 398 passed
+- Failed: 0
+- Duration: 93.37 seconds
+- Base HEAD: 50f14fb
+- Python: 3.14.6
+- pytest: 9.1.1
+
+Validation environment:
+
+C:\PhoenixAI_SafeBackups\V10.4.8_validation_20261124_222747_809\venv
+
+### Test groups
+
+| Group | Passed |
+|---|---:|
+| Trading Guard, FTMO and ordinary account risk | 158 |
+| Persistent risk state | 37 |
+| SQLite state archive | 37 |
+| Deterministic accounting | 40 |
+| Close event persistence | 22 |
+| Close event history integrity | 11 |
+| Daily rollover contract | 60 |
+| SQLite V3 rollover persistence | 33 |
+| TOTAL | 398 |
+
+### Consolidation suite
+
+- Tests/test_trading_guard.py
+- Tests/test_trading_guard_ftmo.py
+- Tests/test_ftmo_2_step_risk.py
+- Tests/test_ftmo_news_session_guard.py
+- Tests/test_ordinary_account_risk.py
+- Tests/test_trading_guard_state.py
+- Tests/test_trading_guard_state_store.py
+- Tests/test_trading_guard_accounting.py
+- Tests/test_trading_guard_close_events.py
+- Tests/test_trading_guard_rollover.py
+- Tests/test_trading_guard_rollover_store.py
+
+### Intermediate gates
+
+- B.34: 130 passed in 23.76 seconds.
+- B.35: syntax and import PASS.
+- B.36: 163 passed in 34.64 seconds.
+- B.37: 398 passed in 93.37 seconds.
+- B.38: backup verification 12/12, manifest PASS.
+
+The above runs overlap and must not be added together.
+
+The previous V10.4.8 full regression remains 1492 passed.
+The V10.4.9 full regression has not yet been executed.
+
+All new persistence tests use temporary databases and synthetic data.
+No real broker authentication or trading authorization is established.
+
+Forbidden connection and demo safety gate tests were not executed.
+
+Git diff --check passed for tracked modifications.
+Untracked files require final staging or separate whitespace validation.
+
+## V10.4.9 - END DAY CHECKPOINT - 2026-11-29
+
+Branch: fix/mt5-sync-safety-20261031
+HEAD: 50f14fb
+
+COMPLETED OFFLINE:
+- Internal per-trade risk cap.
+- Day-start balance consistency.
+- Monetary risk contract: 34 tests PASS.
+- Paper monetary sizing: 20 tests PASS.
+- FTMO and Phoenix news policy: 153 tests PASS.
+- Phoenix news window: 15 minutes before and after.
+- FTMO assessment integration: 25 tests PASS.
+- Monetary close assessment implemented.
+- Economic Model original preserved.
+
+PENDING:
+- Monetary close functional validation.
+- PSReadLine interrupted test creation or execution.
+- Verify monetary close test file before continuing.
+- Operational Paper Trading integration.
+- Persistent accounting integration.
+- Full offline regression.
+- Final Git checkpoint and secure GitHub push.
+
+BACKUP:
+C:\PhoenixAI_SafeBackups\V10.4.9_END_DAY_20261129_231414_752
+
+548 files verified.
+
+NEXT CHECKPOINT:
+V10.4.9 MONETARY CLOSE VALIDATION.
+
+RELEASE AUTHORIZED: FALSE
+LIVE AUTHORIZED: FALSE
+AUTOMATIC TRADING AUTHORIZED: FALSE
+
+
+
+---
+
+## V10.4.9 - CHECKPOINT E.6.5 - 2026-11-30
+
+### Recorded offline test evidence
+
+| Suite | Passed |
+|---|---:|
+| Monetary risk contract | 34 |
+| Paper monetary sizing | 20 |
+| FTMO news and session policy | 153 |
+| Paper FTMO integration | 25 |
+| Monetary close assessment | 35 |
+| Initial persistent FTMO assessment | 21 |
+| Persistent rollover | 20 |
+| Paper position identity | 14 |
+| E.6.3 targeted regression | 169 |
+| E.6.5 Bridge interface tests | 16 |
+
+### Latest regression evidence
+
+E.6.3:
+
+- Tests/test_paper_ordinary_account.py
+- Tests/test_paper_persistent_ftmo.py
+- Tests/test_paper_dynamic_protection.py
+- Tests/test_paper_atomic_close.py
+
+Result: 169 passed in 85.02 seconds.
+
+E.6.5:
+
+- Tests/test_paper_persistent_bridge.py
+
+Result: 16 passed in 1.55 seconds.
+
+Latest two separate suites: 185 passed.
+
+Earlier suites may overlap later regression coverage.
+Do not sum all historical counts as unique tests.
+
+Bridge interface tests use mocked dependencies.
+End-to-end Bridge validation remains pending.
+
+Full offline regression: NOT EXECUTED.
+Broker authority: NOT VERIFIED.
+RELEASE AUTHORIZED: FALSE.

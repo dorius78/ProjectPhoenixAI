@@ -249,6 +249,96 @@ def _evidence_payload(evidence: Any) -> dict[str, Any] | None:
 class EconomicModelV1:
     """Pure evaluator for one closed trade; it has no broker/portfolio access."""
 
+    def estimate_stop_loss_per_lot(
+        self, *, symbol, side, entry, stop_loss,
+        instrument, estimated_cost_per_lot,
+        cost_evidence, evaluated_at, conversions=None,
+    ) -> Decimal | None:
+        """Estimate stop loss in account currency, not realized PnL.
+
+        Instrument quantity must be expressed in lots.
+        Costs are prospective account-currency estimates per lot.
+        No future execution price or conversion rate is guaranteed.
+        """
+        try:
+            at = _as_utc(evaluated_at)
+            if at is None or side not in ("BUY", "SELL"):
+                return None
+
+            if not isinstance(instrument, InstrumentTerms):
+                return None
+
+            if (
+                not isinstance(symbol, str)
+                or not symbol.strip()
+                or instrument.symbol != symbol
+                or instrument.quantity_unit != "lots"
+            ):
+                return None
+
+            values = (
+                entry, stop_loss,
+                instrument.price_value_per_quantity,
+                estimated_cost_per_lot,
+            )
+
+            if not all(
+                isinstance(v, Decimal) and v.is_finite()
+                for v in values
+            ):
+                return None
+
+            multiplier = instrument.price_value_per_quantity
+
+            if min(entry, stop_loss, multiplier) <= 0:
+                return None
+
+            if estimated_cost_per_lot < 0:
+                return None
+
+            if side == "BUY" and stop_loss >= entry:
+                return None
+
+            if side == "SELL" and stop_loss <= entry:
+                return None
+
+            reasons = []
+
+            if not self._valid_evidence(
+                instrument.evidence, at, at,
+                "instrument", reasons,
+            ):
+                return None
+
+            if not self._valid_evidence(
+                cost_evidence, at, at,
+                "estimated costs", reasons,
+            ):
+                return None
+
+            gross_loss = abs(entry - stop_loss) * multiplier
+
+            converted = self._convert(
+                gross_loss,
+                _currency(instrument.profit_currency),
+                _currency(instrument.account_currency),
+                at,
+                conversions if conversions is not None else {},
+                "estimated stop loss",
+                {},
+                reasons,
+            )
+
+            if converted is None:
+                return None
+
+            total = converted + estimated_cost_per_lot
+
+            return total if total.is_finite() and total > 0 else None
+
+        except (ArithmeticError, TypeError, ValueError, AttributeError):
+            return None
+
     def evaluate(
         self,
         trade: EconomicTrade,

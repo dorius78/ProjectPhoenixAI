@@ -30,7 +30,162 @@ class PaperDecisionBridge:
         self.paper_engine = PaperTradingEngine(database=self.paper_database)
         self.ordinary_risk_for_symbol = ordinary_risk_for_symbol
 
+    @classmethod
+    def from_persistent_account(
+        cls, *, store, account_scope_id,
+        server_id, account_currency,
+    ):
+        from Database.trading_guard_state_store import TradingGuardStateStore
+
+        if not isinstance(store, TradingGuardStateStore):
+            raise ValueError("PERSISTENT_STORE_REQUIRED")
+
+        bridge = cls.__new__(cls)
+        bridge.provider = None
+        bridge.analysis_engine = None
+        bridge.paper_database = None
+        bridge.last_processed_candle = None
+        bridge.ordinary_risk_for_symbol = None
+
+        bridge.paper_engine = PaperTradingEngine(
+            persistent_store=store,
+        )
+
+        bridge._persistent_scope = {
+            "account_scope_id": account_scope_id,
+            "server_id": server_id,
+            "account_currency": account_currency,
+        }
+
+        recovered = bridge.paper_engine.recover_persistent_account(
+            **bridge._persistent_scope,
+        )
+
+        if recovered is None:
+            raise RuntimeError("PERSISTENT_RECOVERY_FAILED")
+
+        return bridge
+
+    def open_persistent_trade(
+        self, *, identity, ftmo_context,
+        monetary_context, take_profit,
+    ):
+        from Core.paper_position_identity import PaperPositionIdentity
+
+        scope = getattr(self, "_persistent_scope", None)
+
+        if scope is None:
+            return None
+
+        if not isinstance(identity, PaperPositionIdentity):
+            return None
+
+        if any(
+            getattr(identity, key) != value
+            for key, value in scope.items()
+        ):
+            return None
+
+        opening = self.paper_engine.open_persistent_ftmo_trade(
+            identity=identity,
+            ftmo_context=ftmo_context,
+            monetary_context=monetary_context,
+            take_profit=take_profit,
+        )
+
+        if opening is None:
+            return None
+
+        position = self.paper_engine.activate_persistent_position(
+            identity=identity,
+        )
+
+        return {
+            "opening": opening,
+            "position": position,
+            "status": (
+                "PERSISTENT_ACTIVE"
+                if position is not None
+                else "RECOVERY_REQUIRED"
+            ),
+            "execution_authorized": False,
+        }
+
+    def _matches_persistent_identity(self, identity):
+        from Core.paper_position_identity import PaperPositionIdentity
+
+        scope = getattr(self, "_persistent_scope", None)
+
+        return (
+            scope is not None
+            and isinstance(identity, PaperPositionIdentity)
+            and all(
+                getattr(identity, key) == value
+                for key, value in scope.items()
+            )
+        )
+
+    def update_persistent_trade(
+        self, *, identity, current_price, evaluated_at,
+    ):
+        if not self._matches_persistent_identity(identity):
+            return None
+
+        return self.paper_engine.update_persistent_protection(
+            identity=identity,
+            current_price=current_price,
+            evaluated_at=evaluated_at,
+        )
+
+    def settle_persistent_trade(
+        self, *, identity, trade, instrument,
+        costs, conversions,
+    ):
+        if not self._matches_persistent_identity(identity):
+            return None
+
+        settled = self.paper_engine.settle_persistent_position(
+            identity=identity,
+            trade=trade,
+            instrument=instrument,
+            costs=costs,
+            conversions=conversions,
+        )
+
+        if settled is None:
+            return None
+
+        reconciled = self.paper_engine.reconcile_persistent_close(
+            identity=identity,
+        )
+
+        return {
+            "settlement": settled,
+            "reconciliation": reconciled,
+            "status": (
+                "CLOSE_RECONCILED"
+                if reconciled is not None
+                else "RECOVERY_REQUIRED"
+            ),
+            "execution_authorized": False,
+        }
+
+    def rollover_persistent_account(self, *, event):
+        scope = getattr(self, "_persistent_scope", None)
+
+        if scope is None:
+            return None
+
+        return self.paper_engine.reconcile_persistent_rollover(
+            store=self.paper_engine.persistent_store,
+            event=event,
+            **scope,
+        )
+
     def _open_paper_trade(self, trade):
+        if getattr(self, "_persistent_scope", None) is not None:
+            raise RuntimeError("PERSISTENT_OFFLINE_PATH_REQUIRED")
+
         if self.paper_engine.has_position():
             return None
 
@@ -58,6 +213,9 @@ class PaperDecisionBridge:
         period="5d",
         interval="1h"
     ):
+
+        if getattr(self, "_persistent_scope", None) is not None:
+            raise RuntimeError("PERSISTENT_OFFLINE_PATH_REQUIRED")
 
         print()
         print("=" * 90)
@@ -422,6 +580,9 @@ class PaperDecisionBridge:
         interval="1h",
         delay=30
     ):
+
+        if getattr(self, "_persistent_scope", None) is not None:
+            raise RuntimeError("PERSISTENT_OFFLINE_PATH_REQUIRED")
 
         import time
 

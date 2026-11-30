@@ -3320,3 +3320,270 @@ Trading release is not authorized.
 
 Next: verified backup and authorized local Git commit.
 Remote push remains blocked pending credential revocation.
+
+
+---
+
+## V10.4.9 - INTERMEDIATE CHECKPOINT B.38
+
+Date: 2026-11-25
+
+Status: OFFLINE TARGETED VALIDATION PASS.
+Development checkpoint only. Final release not authorized.
+
+### Repository
+
+- Primary workspace: C:\ProjectPhoenixAI
+- Branch: fix/mt5-sync-safety-20261031
+- Base HEAD: 50f14fb
+- Previous final checkpoint: V10.4.8
+- Previous full regression: 1492 passed
+- Current targeted consolidation: 398 passed
+- Current full regression: NOT EXECUTED
+- No commit or push authorized.
+
+### Completed development
+
+- FTMO 2-Step loss assessment composed with Trading Guard.
+- FTMO news and session restriction assessment.
+- Projected loss and equity headroom checks.
+- Internal daily loss and consecutive loss checks.
+- Immutable account-scoped risk state.
+- Decimal-based deterministic closed-trade accounting.
+- Persistent SQLite V3 risk state archive.
+- Atomic and idempotent closed-trade registration.
+- Atomic and idempotent daily rollover registration.
+- Mixed accounting history reconstruction.
+- Append-only state and event protection.
+- Detection of missing, orphaned and inconsistent events.
+- Account, server and currency isolation.
+- Concurrent replay and transaction rollback protection.
+- Europe/Prague midnight reconciliation.
+- Daylight saving time transition validation.
+- Consecutive losses preserved across daily rollover.
+- Break-even events conservatively preserve loss counters.
+- Direct state updates after initialization forbidden.
+
+### Modified production files
+
+- Core/trading_guard.py
+- Core/trading_guard_accounting.py
+- Core/trading_guard_rollover.py
+- Core/trading_guard_state.py
+- Database/trading_guard_state_store.py
+
+### New test files
+
+- Tests/test_trading_guard_accounting.py
+- Tests/test_trading_guard_close_events.py
+- Tests/test_trading_guard_ftmo.py
+- Tests/test_trading_guard_rollover.py
+- Tests/test_trading_guard_rollover_store.py
+- Tests/test_trading_guard_state.py
+- Tests/test_trading_guard_state_store.py
+
+### Safety configuration
+
+- MODE = DEMO
+- MT5_DEMO_TRADING_ENABLED = False
+- EA InpEnableTrading = false
+- MAX_RISK = 1.0
+- MAX_DAILY_LOSS_PERCENT = 3.0
+- MAX_CONSECUTIVE_LOSSES = 4
+- STOP_LOSS_ATR = 1.5
+- STRATEGY_VALIDATION_POLICY = None
+- broker_verified = False
+- release_authorized = False
+- LIVE and automatic DEMO trading remain disabled.
+
+### Verified intermediate backup
+
+Archive:
+
+C:\PhoenixAI_SafeBackups\V10.4.9_B37_20261125_182316_043\PHOENIX_V10.4.9_B37.zip
+
+SHA256:
+
+8C85A073D397B69D669010A76AA26D54426A150405C8566F40748EAE99B07FB1
+
+- All 12 checkpoint files verified against source SHA256.
+- Extracted manifest verified.
+- Backup contains 12 source/test files and one manifest.
+- This is not a complete repository or operational database backup.
+- No complete operational restore has been validated.
+
+### Remaining limitations
+
+- FTMO Paper Trading integration is not implemented.
+- New persistent guard is not integrated into operational execution.
+- Broker authority and evidence authenticity remain unverified.
+- Independent archive continuity and trusted time remain unresolved.
+- Complete archive rollback cannot be detected by local consistency alone.
+- Exact replay returns historical resulting state, not current state.
+- Current state must be obtained through load_latest().
+- Equal-timestamp accounting events require explicit reconciliation.
+- Cash adjustments require a separate reconciliation contract.
+- SQLite V1/V2 automatic migration is not supported.
+- MAX_RISK per-trade enforcement on verified monetary loss remains open.
+- Internal and persistent day-start balance consistency remains open.
+- News restrictions across evaluation phases require explicit policy.
+- Historical credential revocation and Git push safety remain unresolved.
+- Full regression and final checkpoint are pending.
+
+### Next development step
+
+Resume at B.40 after documentation checkpoint verification.
+
+Inspect the Paper Trading engine, risk profile, history replay,
+execution accounting and existing FTMO integration boundaries.
+
+Integrate the validated FTMO guard and persistent risk state
+into the offline Paper Trading path without enabling MT5 trading.
+
+Do not restart development or duplicate completed modules.
+Do not treat synthetic evidence as operational authorization.
+Do not close unresolved roadmap gates.
+
+## V10.4.9 - END DAY CHECKPOINT - 2026-11-29
+
+Branch: fix/mt5-sync-safety-20261031
+HEAD: 50f14fb
+
+COMPLETED OFFLINE:
+- Internal per-trade risk cap.
+- Day-start balance consistency.
+- Monetary risk contract: 34 tests PASS.
+- Paper monetary sizing: 20 tests PASS.
+- FTMO and Phoenix news policy: 153 tests PASS.
+- Phoenix news window: 15 minutes before and after.
+- FTMO assessment integration: 25 tests PASS.
+- Monetary close assessment implemented.
+- Economic Model original preserved.
+
+PENDING:
+- Monetary close functional validation.
+- PSReadLine interrupted test creation or execution.
+- Verify monetary close test file before continuing.
+- Operational Paper Trading integration.
+- Persistent accounting integration.
+- Full offline regression.
+- Final Git checkpoint and secure GitHub push.
+
+BACKUP:
+C:\PhoenixAI_SafeBackups\V10.4.9_END_DAY_20261129_231414_752
+
+548 files verified.
+
+NEXT CHECKPOINT:
+V10.4.9 MONETARY CLOSE VALIDATION.
+
+RELEASE AUTHORIZED: FALSE
+LIVE AUTHORIZED: FALSE
+AUTOMATIC TRADING AUTHORIZED: FALSE
+
+
+---
+
+## V10.4.9 - CHECKPOINT E.6.5 - 2026-11-30
+
+### Repository
+
+- Workspace: C:/ProjectPhoenixAI
+- Branch: fix/mt5-sync-safety-20261031
+- Base HEAD: 50f14fb
+- Development checkpoint only.
+- No commit or push performed.
+
+### Completed offline development
+
+- Verified monetary stop-loss risk contract.
+- Internal per-trade risk cap.
+- Persistent day-start balance consistency.
+- Phoenix news policy: 15 minutes before and after.
+- FTMO paper risk assessment integration.
+- Monetary close assessment.
+- Persistent FTMO risk state integration.
+- Daily rollover reconciliation.
+- Unique paper position identity.
+- SQLite V4 persistent paper lifecycle.
+- Atomic opening and closing accounting.
+- Duplicate accounting protection.
+- Persistent account and position recovery.
+- SQLite V5 dynamic protection history.
+- Stop-loss and take-profit assessment.
+- Persistent break-even and trailing protection.
+- Monetary profit, loss and break-even settlement.
+- Portfolio balance reconciliation.
+- Paper Decision Bridge persistent interfaces.
+- Account identity isolation.
+- Legacy execution path guards.
+
+### Validation evidence
+
+- Monetary risk contract: 34 passed.
+- Paper monetary sizing: 20 passed.
+- FTMO news and session policy: 153 passed.
+- Paper FTMO integration: 25 passed.
+- Monetary close assessment: 35 passed.
+- Initial persistent FTMO assessment: 21 passed.
+- Persistent rollover: 20 passed.
+- Paper position identity: 14 passed.
+- Latest targeted regression E.6.3: 169 passed.
+- Bridge interface tests E.6.5: 16 passed.
+- Latest two separate suites: 185 passed.
+- Full offline regression: NOT EXECUTED.
+
+Earlier targeted suites may overlap later regression coverage.
+Counts must not be interpreted as unique cumulative tests.
+
+### Roadmap assessment
+
+Remaining V10.4.9 work items: 13.
+
+- Completed offline: 5.
+- Advanced, pending final integration validation: 4.
+- Remaining consolidation and release preparation: 4.
+
+This is a task count, not a project completion percentage.
+
+### Verified intermediate backup
+
+C:/PhoenixAI_SafeBackups/V10.4.9_E65_20261130_131313_544
+
+- Files verified: 538.
+- SHA256 integrity: PASS.
+- Source modifications during backup: NONE.
+- Operational database restore: NOT VALIDATED.
+- Complete credential audit: NOT COMPLETED.
+
+### Remaining limitations
+
+- Bridge tests use mocked engine dependencies.
+- End-to-end persistent Bridge validation remains pending.
+- Autonomous offline decision cycle integration remains pending.
+- Authoritative monetary and broker evidence remains unresolved.
+- Trusted time and independent archive continuity remain unresolved.
+- Operational FTMO compliance is not certified.
+- Full offline regression remains pending.
+- Operational database restore and rollback remain pending.
+- Credential revocation and secure GitHub push remain pending.
+
+### Next development checkpoint
+
+E.6.6 - End-to-end persistent Paper Decision Bridge validation.
+
+Resume only after documentation consolidation and verified backup.
+
+Preserve the official roadmap and existing architecture.
+Do not duplicate completed modules.
+Keep institutional, quantitative, predictive and Binance
+development within the unified Phoenix AI architecture.
+
+### Safety
+
+- MT5 connection: NOT AUTHORIZED.
+- LIVE trading: NOT AUTHORIZED.
+- Automatic DEMO trading: NOT AUTHORIZED.
+- RELEASE AUTHORIZED: FALSE.
+- Git commit: pending explicit authorization.
+- Git push: blocked pending credential safety verification.

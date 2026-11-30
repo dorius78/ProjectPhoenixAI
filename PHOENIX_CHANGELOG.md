@@ -505,3 +505,80 @@ La configurazione nativa PhoenixAI v3.21 � ora coerente per il flusso H4 -> D1
 - py_compile: PASS.
 - git diff --check: PASS.
 - Nessuna modifica al percorso LIVE.
+
+## V10.4.9 - END DAY CHECKPOINT - 2026-11-29
+
+Branch: fix/mt5-sync-safety-20261031
+HEAD: 50f14fb
+
+COMPLETED OFFLINE:
+- Internal per-trade risk cap.
+- Day-start balance consistency.
+- Monetary risk contract: 34 tests PASS.
+- Paper monetary sizing: 20 tests PASS.
+- FTMO and Phoenix news policy: 153 tests PASS.
+- Phoenix news window: 15 minutes before and after.
+- FTMO assessment integration: 25 tests PASS.
+- Monetary close assessment implemented.
+- Economic Model original preserved.
+
+PENDING:
+- Monetary close functional validation.
+- PSReadLine interrupted test creation or execution.
+- Verify monetary close test file before continuing.
+- Operational Paper Trading integration.
+- Persistent accounting integration.
+- Full offline regression.
+- Final Git checkpoint and secure GitHub push.
+
+BACKUP:
+C:\PhoenixAI_SafeBackups\V10.4.9_END_DAY_20261129_231414_752
+
+548 files verified.
+
+NEXT CHECKPOINT:
+V10.4.9 MONETARY CLOSE VALIDATION.
+
+RELEASE AUTHORIZED: FALSE
+LIVE AUTHORIZED: FALSE
+AUTOMATIC TRADING AUTHORIZED: FALSE
+
+
+
+---
+
+## V10.4.9 - CHECKPOINT E.6.5 - 2026-11-30
+
+### Added
+
+- Verified monetary risk and settlement assessments.
+- Persistent FTMO Paper Trading integration.
+- Persistent daily rollover reconciliation.
+- Unique paper position identity.
+- SQLite V4 atomic paper lifecycle.
+- SQLite V5 dynamic protection history.
+- Persistent break-even and trailing stop.
+- Account and position restart recovery.
+- Monetary settlement and portfolio reconciliation.
+- Persistent Paper Decision Bridge interfaces.
+- Account identity isolation.
+- Legacy execution path guards.
+- Dedicated persistent lifecycle and Bridge tests.
+
+### Validation
+
+- E.6.3 targeted regression: 169 passed.
+- E.6.5 Bridge interface tests: 16 passed.
+- Intermediate backup: 538 files verified by SHA256.
+
+### Pending
+
+- End-to-end persistent Bridge validation.
+- Autonomous offline decision cycle integration.
+- Full offline regression.
+- Final documentation and backup.
+- Authorized local Git checkpoint.
+
+No MT5 trading activation.
+No Git commit or push performed.
+RELEASE AUTHORIZED: FALSE.

@@ -896,3 +896,150 @@ Trading release is not authorized.
 
 Next: verified backup and authorized local Git commit.
 Remote push remains blocked pending credential revocation.
+
+
+---
+
+## V10.4.9 - INTERMEDIATE CHECKPOINT B.38
+
+Date: 2026-11-25
+
+This entry supplements the existing roadmap.
+It does not replace or close earlier unresolved gates.
+
+### Completed offline submilestones
+
+- [x] Compose FTMO risk and Trading Guard assessments.
+- [x] Implement persistent account-scoped risk state.
+- [x] Implement deterministic closed-trade accounting.
+- [x] Implement persistent idempotent close events.
+- [x] Prevent direct accounting state updates.
+- [x] Validate reconstructed accounting history.
+- [x] Implement reconciled daily rollover.
+- [x] Validate Europe/Prague DST transitions.
+- [x] Implement SQLite V3 mixed event persistence.
+- [x] Validate atomic rollover and concurrent replay.
+- [x] Consolidate 398 targeted tests.
+- [x] Verify intermediate backup of 12 files.
+
+### Remaining V10.4.9 work
+
+- [ ] Inspect existing Paper Trading integration boundaries.
+- [ ] Define verified monetary risk input contract.
+- [ ] Enforce internal per-trade risk cap.
+- [ ] Reconcile internal and persistent day-start balances.
+- [ ] Define explicit FTMO evaluation-phase news policy.
+- [ ] Integrate FTMO checks into offline Paper Trading.
+- [ ] Integrate persistent accounting and daily rollover.
+- [ ] Validate fail-closed behavior and restart recovery.
+- [ ] Run relevant integration tests.
+- [ ] Execute full offline regression.
+- [ ] Update official project documentation.
+- [ ] Create verified final backup.
+- [ ] Obtain authorization for local Git checkpoint.
+
+### Existing unresolved release gates
+
+- Authoritative broker evidence.
+- Independent archive continuity and trusted time.
+- Durable MT5 reconciliation.
+- Operational FTMO integration.
+- Historical costs and strategy robustness.
+- Approved out-of-sample validation policy.
+- Remaining V1 acceptance requirements.
+- Operational database restore and release rollback.
+- Credential revocation and GitHub push safety.
+
+These gates remain open.
+
+Continue offline work that does not depend on unavailable
+broker authority. Do not create additional synthetic authority
+mechanisms as substitutes for genuine broker evidence.
+
+### Next step
+
+B.40: read-only inspection of Paper Trading and FTMO
+integration boundaries.
+
+Trading LIVE and automatic DEMO remain disabled.
+
+## V10.4.9 - END DAY CHECKPOINT - 2026-11-29
+
+Branch: fix/mt5-sync-safety-20261031
+HEAD: 50f14fb
+
+COMPLETED OFFLINE:
+- Internal per-trade risk cap.
+- Day-start balance consistency.
+- Monetary risk contract: 34 tests PASS.
+- Paper monetary sizing: 20 tests PASS.
+- FTMO and Phoenix news policy: 153 tests PASS.
+- Phoenix news window: 15 minutes before and after.
+- FTMO assessment integration: 25 tests PASS.
+- Monetary close assessment implemented.
+- Economic Model original preserved.
+
+PENDING:
+- Monetary close functional validation.
+- PSReadLine interrupted test creation or execution.
+- Verify monetary close test file before continuing.
+- Operational Paper Trading integration.
+- Persistent accounting integration.
+- Full offline regression.
+- Final Git checkpoint and secure GitHub push.
+
+BACKUP:
+C:\PhoenixAI_SafeBackups\V10.4.9_END_DAY_20261129_231414_752
+
+548 files verified.
+
+NEXT CHECKPOINT:
+V10.4.9 MONETARY CLOSE VALIDATION.
+
+RELEASE AUTHORIZED: FALSE
+LIVE AUTHORIZED: FALSE
+AUTOMATIC TRADING AUTHORIZED: FALSE
+
+
+
+---
+
+## V10.4.9 - CHECKPOINT E.6.5 - 2026-11-30
+
+### Intermediate roadmap assessment
+
+Completed offline:
+
+- Paper Trading integration boundary inspection.
+- Verified monetary risk input contract.
+- Internal per-trade risk cap.
+- Internal and persistent day-start balance consistency.
+- Explicit Phoenix news policy: 15 minutes before and after.
+
+Advanced, pending final integration validation:
+
+- FTMO integration into offline Paper Trading.
+- Persistent accounting and daily rollover.
+- Fail-closed behavior and restart recovery.
+- Relevant integration tests.
+
+Remaining:
+
+- Full offline regression.
+- Final official documentation consolidation.
+- Verified final backup.
+- Authorized local Git checkpoint.
+
+Persistent lifecycle V4/V5 and Bridge interfaces are implemented.
+End-to-end Bridge validation and autonomous offline integration
+remain pending.
+
+Preserve the existing official roadmap.
+
+Institutional, quantitative, predictive and Binance research
+remain within the unified Phoenix AI architecture.
+Binance initial integration remains read-only.
+
+Next development checkpoint: E.6.6.
+All unresolved release gates remain open.
+RELEASE AUTHORIZED: FALSE.
