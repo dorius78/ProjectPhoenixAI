@@ -602,6 +602,27 @@ class CoreSystem:
     # BACKTEST
     # =====================================
 
+
+    def run_quantitative_backtest(
+        self, *, data, symbol,
+        initial_capital, account_currency,
+        sizing_provider, economic_inputs_provider,
+    ):
+        """Run an isolated offline quantitative simulation."""
+        from Core.backtest_engine import BacktestEngine
+
+        engine = BacktestEngine()
+
+        return engine.run_quantitative_backtest(
+            data=data,
+            symbol=symbol,
+            analysis=self.analysis,
+            initial_capital=initial_capital,
+            account_currency=account_currency,
+            sizing_provider=sizing_provider,
+            economic_inputs_provider=economic_inputs_provider,
+        )
+
     def run_backtest(
         self,
         symbol="BTC-USD",

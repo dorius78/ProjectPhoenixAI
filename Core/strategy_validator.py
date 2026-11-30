@@ -217,6 +217,210 @@ class StrategyValidator:
             if not isinstance(approved_context.get(key), str) or not approved_context[key].strip():
                 reasons.append(f"{key} deve essere specificato nella policy.")
 
+
+    @staticmethod
+    def reconcile_quantitative_metrics(result):
+        """Recompute closed-trade monetary metrics independently."""
+        from decimal import Decimal, localcontext, Inexact
+
+        def number(value):
+            if isinstance(value, bool):
+                raise ValueError
+            value = Decimal(str(value))
+            if not value.is_finite():
+                raise ValueError
+            return value
+
+        try:
+            if result.get("quantitative_status") != "COMPLETED":
+                return None
+
+            economics = result["economic_validation"]
+            metrics = result["net_metrics"]
+
+            if (
+                economics["status"] != "VALIDATED"
+                or economics["net_pnl_verified"] is not True
+                or economics["costs_applied"] is not True
+                or economics["slippage_applied"] is not True
+                or economics["pnl_basis"] != "net_after_costs_and_slippage"
+            ):
+                return None
+
+            currency = economics["account_currency"]
+
+            if (
+                not isinstance(currency, str)
+                or len(currency) != 3
+                or not currency.isascii()
+                or not currency.isalpha()
+                or currency != currency.upper()
+                or metrics["account_currency"] != currency
+            ):
+                return None
+
+            ledger = economics["cost_ledger"]
+
+            if not isinstance(ledger, list) or not ledger:
+                return None
+
+            total = len(ledger)
+
+            if (
+                type(result["total_trades"]) is not int
+                or result["total_trades"] != total
+            ):
+                return None
+
+            initial = number(metrics["initial_capital"])
+
+            if initial <= 0:
+                return None
+
+            balance = initial
+            peak = initial
+            drawdown = Decimal("0")
+            profits = Decimal("0")
+            losses = Decimal("0")
+            wins = defeats = breakeven = 0
+
+            with localcontext() as ctx:
+                ctx.prec = 64
+                ctx.traps[Inexact] = True
+
+                for index, row in enumerate(ledger):
+                    if (
+                        row["status"] != "VALIDATED"
+                        or row["account_currency"] != currency
+                        or type(row["trade_index"]) is not int
+                        or row["trade_index"] != index
+                    ):
+                        return None
+
+                    gross = number(row["gross_pnl"])
+                    net = number(row["net_pnl"])
+
+                    spread = number(row["spread_cost"])
+                    commission = number(row["commission_cost"])
+                    slippage = number(row["slippage_cost"])
+                    financing = number(row["financing_cost"])
+
+                    if min(spread, commission, slippage) < 0:
+                        return None
+
+                    if net != gross-spread-commission-slippage-financing:
+                        return None
+
+                    if net > 0:
+                        wins += 1
+                        profits += net
+                    elif net < 0:
+                        defeats += 1
+                        losses -= net
+                    else:
+                        breakeven += 1
+
+                    balance += net
+
+                    if balance <= 0:
+                        return None
+
+                    peak = max(peak, balance)
+                    drawdown = max(drawdown, peak-balance)
+
+                net_profit = profits-losses
+
+                if (
+                    net_profit != number(economics["net_pnl"])
+                    or balance != number(result["monetary_balance"])
+                ):
+                    return None
+
+            with localcontext() as ctx:
+                ctx.prec = 28
+                ctx.traps[Inexact] = False
+
+                return {
+                    "account_currency": currency,
+                    "initial_capital": initial,
+                    "capital": balance,
+                    "net_profit": net_profit,
+                    "winning_trade_pnl": profits,
+                    "losing_trade_pnl": losses,
+                    "wins": wins,
+                    "losses": defeats,
+                    "breakeven": breakeven,
+                    "total_trades": total,
+                    "win_rate": Decimal(wins)*100/total,
+                    "profit_factor": profits/losses if losses else None,
+                    "roi": net_profit*100/initial,
+                    "max_drawdown": drawdown,
+                    "max_drawdown_unit": "account_currency",
+                    "drawdown_basis": "closed_trade_balance",
+                    "promotion_authorized": False,
+                }
+
+        except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+            return None
+
+
+    def verify_quantitative_integrity(self, result):
+        """Verify reported metrics without authorizing promotion."""
+        from decimal import Decimal
+
+        def rejected(reason):
+            return {
+                "valid": False,
+                "reason": reason,
+                "metrics": None,
+                "promotion_authorized": False,
+            }
+
+        try:
+            calculated = self.reconcile_quantitative_metrics(result)
+
+            if calculated is None:
+                return rejected("ECONOMIC_RECONCILIATION_FAILED")
+
+            reported = result["net_metrics"]
+
+            if not isinstance(reported, dict):
+                return rejected("METRICS_UNAVAILABLE")
+
+            if set(reported) != set(calculated):
+                return rejected("METRIC_SCHEMA_MISMATCH")
+
+            for key, expected in calculated.items():
+                actual = reported[key]
+
+                if isinstance(expected, Decimal):
+                    if isinstance(actual, bool):
+                        return rejected("METRIC_MISMATCH:" + key)
+
+                    actual = Decimal(str(actual))
+
+                    if not actual.is_finite() or actual != expected:
+                        return rejected("METRIC_MISMATCH:" + key)
+
+                elif type(actual) is not type(expected) or actual != expected:
+                    return rejected("METRIC_MISMATCH:" + key)
+
+            if (
+                result.get("execution_authorized") is not False
+                or result.get("promotion_authorized") is not False
+            ):
+                return rejected("UNEXPECTED_AUTHORIZATION")
+
+            return {
+                "valid": True,
+                "reason": "QUANTITATIVE_INTEGRITY_PASSED",
+                "metrics": calculated,
+                "promotion_authorized": False,
+            }
+
+        except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+            return rejected("INVALID_QUANTITATIVE_RESULT")
+
     def validate(self, result, criteria):
         if not isinstance(result, dict):
             return {
@@ -229,6 +433,39 @@ class StrategyValidator:
                 "valid": False,
                 "decision": "INVALID",
                 "reasons": ["Criteri di validazione mancanti o non validi."]
+            }
+
+        quantitative_fields = {
+            "quantitative_status",
+            "quantitative_reason",
+            "monetary_balance",
+            "daily_boundary",
+        }
+
+        if quantitative_fields.intersection(result):
+            integrity = self.verify_quantitative_integrity(result)
+
+            reasons = []
+
+            if not integrity["valid"]:
+                reasons.append(integrity["reason"])
+
+            reasons.append(
+                "QUANTITATIVE_PROMOTION_NOT_AUTHORIZED"
+            )
+
+            return {
+                "valid": False,
+                "decision": "INVALID",
+                "reasons": reasons,
+                "integrity_valid": integrity["valid"],
+                "net_metrics": integrity["metrics"],
+                "promotion_authorized": False,
+                "policy_id": (
+                    self.approved_policy.get("policy_id")
+                    if isinstance(self.approved_policy, dict)
+                    else None
+                ),
             }
 
         reasons = []

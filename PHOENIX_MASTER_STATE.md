@@ -3626,3 +3626,109 @@ Supersedes the pending validation status in checkpoint E.6.5.
 
 Next: verified final backup and authorized local Git checkpoint.
 Preserve the official roadmap and unified Phoenix AI architecture.
+
+
+## V10.5 - END DAY B.3.1 - 2026-11-30
+
+- V10.4.9 final local commit: df71ba4.
+- Previous offline regression: 2191 passed.
+- V10.5 Quantitative Strategy Validation approved.
+- A.1-A.3 architecture and dependency analysis completed.
+- B.1 backtest history replacement isolation implemented.
+- B.2 separate monetary net_metrics implemented.
+- B.1/B.2 syntax and diff checks passed.
+- Functional regression for V10.5 remains pending.
+- B.3.1 sizing dependencies identified.
+- Next checkpoint: B.3.2 sizing source analysis.
+- Inspect risk_position_size.py, risk_manager.py,
+  trade_builder.py and analysis_engine.py.
+- Reuse Economic Model V1 and existing monetary risk sizing.
+- Integrate net capital without mixing monetary and legacy units.
+- Initial capital currency must be explicitly verified.
+- Closed-trade drawdown is not intratrade equity drawdown.
+- OOS policy, historical costs and promotion gates remain open.
+- No MT5 connection or order authorized.
+- LIVE and automatic DEMO remain unauthorized.
+- Release authorized: FALSE.
+- V10.5 functional validation: PENDING.
+
+
+## V10.5 - CHECKPOINT F.5.5 - 2026-11-30
+
+Official project: C:/ProjectPhoenixAI
+Branch: fix/mt5-sync-safety-20261031
+Base commit: df71ba4 (V10.4.9 FINAL).
+
+### Completed offline development
+
+- A: architecture and dependency analysis.
+- B: quantitative backtest, monetary position sizing,
+  net capital compounding and separate net metrics.
+- C: independent economic ledger reconciliation,
+  quantitative integrity gate and promotion blocking.
+- D: chronological IS/OOS separation, warmup,
+  frozen strategy parameters and OOS evaluation.
+- E: walk-forward windows, capital continuity,
+  aggregate metrics and robustness measurements.
+- F.1-F.4: parameter dependency analysis and
+  isolated Phoenix Brain research worker.
+- F.5.1-F.5.5: permanent worker tests, Analysis
+  Engine initialization, research session and
+  walk-forward research integration implemented.
+
+### Verification
+
+- Previous V10.4.9 full regression: 2191 passed.
+- Current targeted regression: 118 passed in 4.91s.
+- F.5.4 real Analysis Engine preliminary session:
+  missing monetary inputs rejected, zero closed trades.
+- F.5.5 direct execution blocked.
+- F.5.5 syntax and diff checks passed.
+- F.5.5 backup verified:
+  C:/PhoenixAI_SafeBackups/V105_F55_20261130_224647_814578
+
+### Roadmap alignment
+
+- Official phase 2: quantitative validation in progress.
+- Official phase 3: platform integration incomplete.
+- Official phase 4: controlled learning incomplete.
+- Official phase 5: final release pending.
+- V10.5: 5 of 7 functional work packages completed
+  at offline scope (71.4 percent by package count).
+- No project-wide completion percentage asserted.
+
+### Remaining limitations and gates
+
+- Validate integrated real Analysis Engine walk-forward.
+- Implement supported isolated session launch interface.
+- Verify effective parameter application.
+- Resolve fixed indicator and ATR parameter bindings.
+- Preserve daily risk continuity across windows.
+- Validate overnight equity, intratrade drawdown
+  and realistic historical execution assumptions.
+- Obtain authoritative historical monetary evidence.
+- Approve OOS policy and economic acceptance criteria.
+- Verify Learning Engine integration and promotion gate.
+- Execute full V10.5 offline regression.
+- Complete operational MT5 and FTMO validation.
+- Complete autonomous persistent paper decision cycle.
+- Complete dashboard state and risk integration.
+- Complete operational recovery and release rollback.
+- Resolve credential and GitHub push safety gates.
+
+### Safety and consolidation
+
+- MODE: DEMO.
+- MT5_DEMO_TRADING_ENABLED: False.
+- STRATEGY_VALIDATION_POLICY: None.
+- No MT5 connection or order authorized.
+- Execution and promotion authorization: FALSE.
+- Release authorization: FALSE.
+- V10.5 final validation: PENDING.
+- Development paused for checkpoint consolidation.
+- Next development checkpoint: V10.5.F.5.6.
+- Full checkpoint backup and local commit pending.
+- Preserve existing roadmap and single Phoenix Brain.
+- Institutional, quantitative and predictive research
+  remains within the existing project architecture.
+- Binance remains initially read-only.
