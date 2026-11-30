@@ -3732,3 +3732,29 @@ Base commit: df71ba4 (V10.4.9 FINAL).
 - Institutional, quantitative and predictive research
   remains within the existing project architecture.
 - Binance remains initially read-only.
+
+## V10.5 - CHECKPOINT F.5.7.A - 2026-11-30
+
+- Previous local checkpoint: 03f3329.
+- Isolated Analysis Engine implemented using spawn.
+- Phoenix Brain parameters isolated from parent settings.
+- Walk-forward worker lifecycle integrated.
+- Existing Phoenix Brain and Backtest Engine reused.
+- Isolated Analysis Engine tests: 7 passed.
+- Integrated fail-closed Walk-forward: PASS.
+- Latest targeted suite: 8 passed in 6.36 seconds.
+- Worker cleanup: PASS.
+- Missing monetary evidence correctly blocks validation.
+- Previous V10.5 targeted suite: 118 passed.
+- Full V10.5 regression remains pending.
+- Positive multi-window economic validation remains pending.
+- Worker timeout and failure handling require further validation.
+- No strategy promotion authorized.
+- Preserve the official roadmap and existing architecture.
+- V10.5 macro phases A-E completed at functional offline scope.
+- Phase F in progress; phase G pending.
+- Next checkpoint: F.5.7.B positive integrated Walk-forward.
+- MODE: DEMO.
+- Automatic DEMO and LIVE trading remain unauthorized.
+- GitHub push remains blocked pending credential verification.
+- RELEASE AUTHORIZED: FALSE.
