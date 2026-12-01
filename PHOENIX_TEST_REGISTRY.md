@@ -1415,3 +1415,39 @@ Base commit: df71ba4 (V10.4.9 FINAL).
 - Automatic DEMO and LIVE trading remain unauthorized.
 - GitHub push remains blocked pending credential verification.
 - RELEASE AUTHORIZED: FALSE.
+
+## V10.5.G.1 FINAL OFFLINE REGRESSION - 2026-12-01
+
+- Command:
+  `python -m pytest -q Tests --ignore=Tests/test_mt5_connection.py --ignore=Tests/test_demo_safety_gate.py`
+- Result: 2306 passed, 0 failed, 0 skipped, 0 pytest warnings.
+- Pytest duration: 620.61 seconds (10:20); EXIT_CODE=0.
+- Full stdout/stderr and verification report:
+  `C:\PhoenixAI_SafeBackups\V105_G1_FINAL_20261201_203741.txt`
+- Excluded: `Tests/test_mt5_connection.py` and
+  `Tests/test_demo_safety_gate.py`. No MT5 connection was initiated.
+- HEAD before/after: unchanged at
+  `5a17d7566ce42caea7c931e55867ca35d95aea1e`.
+- Source hashes before/after:
+  - `Core/isolated_research_analysis.py`:
+    `F4D51B797215BF6EC9EBFA97D2F0F7CBBC58B9CF3AF5E16797552DC470C34696`
+  - `Tests/test_isolated_research_analysis.py`:
+    `3068D2C1AD5F3D47F037DE0A91E6646BC7375DB8B1FB026E48E2D1C41A859A9C`
+- G.1 `git diff --check`: exit 0; only line-ending conversion notices.
+
+## F.5.7.B AND F.5.8 TARGETED VALIDATION
+
+- F.5.7.B adds positive three-window isolated walk-forward coverage,
+  including cutoff boundaries, capital carry-forward, validated economic
+  results and research-only authorization flags.
+- F.5.8 targeted module result: 19 passed in 10.73 seconds.
+- IPC timeout paths track daemon threads by connection/operation, report
+  residual activity, retain unresolved connections and reject reuse.
+- Process cleanup uses bounded joins after terminate/kill; a surviving
+  process is reported and its reference retained. The survivor test uses a
+  simulated process.
+- Limitation: Python cannot forcibly stop a thread blocked in native/IPC
+  work. Tests do not establish scientific validity or operational readiness.
+- MODE=DEMO; MT5_DEMO_TRADING_ENABLED=False;
+  STRATEGY_VALIDATION_POLICY=None. Execution and promotion remain FALSE.
+- RELEASE AUTHORIZED: FALSE.

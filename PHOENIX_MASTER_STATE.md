@@ -3758,3 +3758,60 @@ Base commit: df71ba4 (V10.4.9 FINAL).
 - Automatic DEMO and LIVE trading remain unauthorized.
 - GitHub push remains blocked pending credential verification.
 - RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - CHECKPOINT F.5.7.B / F.5.8 / G.1 FINAL / G.2 - 2026-12-01
+
+- F.5.7.B: positive synthetic integrated isolated walk-forward coverage
+  added for three evaluation windows, capital carry-forward, economic
+  validation and research-only authorization flags.
+- F.5.8: IPC timeouts and cleanup hardened. Active IPC threads are retained
+  and reported; timed-out analysis instances are not reusable. A process
+  surviving kill remains referenced and is reported instead of being closed
+  or discarded.
+- F.5.8 targeted suite: 19 passed in 10.73 seconds.
+- G.1 FINAL command:
+  `python -m pytest -q Tests --ignore=Tests/test_mt5_connection.py --ignore=Tests/test_demo_safety_gate.py`
+- G.1 FINAL result: 2306 passed, 0 failed, 0 skipped, 0 pytest warnings;
+  pytest duration 620.61 seconds; EXIT_CODE=0.
+- Full output report:
+  `C:\PhoenixAI_SafeBackups\V105_G1_FINAL_20261201_203741.txt`
+- G.1 HEAD unchanged:
+  `5a17d7566ce42caea7c931e55867ca35d95aea1e`.
+- Source SHA256:
+  - `Core/isolated_research_analysis.py`:
+    `F4D51B797215BF6EC9EBFA97D2F0F7CBBC58B9CF3AF5E16797552DC470C34696`
+  - `Tests/test_isolated_research_analysis.py`:
+    `3068D2C1AD5F3D47F037DE0A91E6646BC7375DB8B1FB026E48E2D1C41A859A9C`
+- Static safety gates remain fail-closed: MODE=DEMO,
+  MT5_DEMO_TRADING_ENABLED=False, STRATEGY_VALIDATION_POLICY=None;
+  execution and promotion authorization remain FALSE.
+- The MT5 connection and demo safety-gate test modules were excluded as
+  specified. No MT5 connection or trading activation occurred.
+
+### IPC limitations
+
+- Python cannot forcibly terminate a thread blocked in an IPC/native call.
+  Such a daemon thread remains registered and retained until the call returns;
+  cleanup reports it and retains the connection. The analysis instance stays
+  unusable while cleanup is unresolved.
+- A process still alive after terminate/kill is reported and retained for
+  retry/escalation. The survivor path was validated with a simulated process,
+  not an unkillable operating-system process.
+- These offline tests do not establish definitive scientific validity,
+  production readiness or trading authorization.
+
+### Remaining roadmap work
+
+- Complete supported isolated-session launch and broader parameter-binding
+  verification; resolve indicator/ATR bindings and daily risk continuity.
+- Validate overnight equity, intratrade drawdown and realistic historical
+  execution assumptions; obtain authoritative historical monetary evidence.
+- Approve OOS policy and economic acceptance criteria; verify Learning Engine
+  integration and promotion controls.
+- Complete operational MT5/FTMO, persistent paper-cycle, dashboard/risk,
+  recovery/rollback and credential/GitHub-push work.
+- The specified full offline regression is complete; the two excluded test
+  modules and operational validations remain separate work.
+- This checkpoint supersedes the earlier pending-regression status; prior
+  roadmap history is retained.
+- RELEASE AUTHORIZED: FALSE.

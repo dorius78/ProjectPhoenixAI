@@ -1213,3 +1213,55 @@ Base commit: df71ba4 (V10.4.9 FINAL).
 - Automatic DEMO and LIVE trading remain unauthorized.
 - GitHub push remains blocked pending credential verification.
 - RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - CHECKPOINT F.5.7.B / F.5.8 / G.1 FINAL / G.2 - 2026-12-01
+
+### Completed offline checkpoints
+
+- F.5.7.B: positive synthetic integrated isolated walk-forward coverage
+  exercises three evaluation windows, selection cutoffs, capital continuity,
+  economic ledgers and research-only authorization.
+- F.5.8: IPC send/receive/close timeout handling and cleanup diagnostics
+  hardened. Residual threads are tracked and reported; a worker with unresolved
+  cleanup is not reusable. A process surviving kill remains referenced.
+- F.5.8 targeted suite: 19 passed in 10.73 seconds.
+- G.1 FINAL offline regression:
+  `python -m pytest -q Tests --ignore=Tests/test_mt5_connection.py --ignore=Tests/test_demo_safety_gate.py`
+- Result: 2306 passed, 0 failed, 0 skipped, 0 pytest warnings;
+  620.61 seconds; EXIT_CODE=0.
+- Full report:
+  `C:\PhoenixAI_SafeBackups\V105_G1_FINAL_20261201_203741.txt`
+- HEAD remained `5a17d7566ce42caea7c931e55867ca35d95aea1e`; the two modified
+  source/test hashes matched before and after the regression.
+
+### Limits and gates
+
+- A blocked Python IPC thread cannot be forcibly terminated. It remains a
+  tracked daemon thread until the underlying call returns; cleanup retains
+  its connection and reports unresolved activity.
+- A process surviving terminate/kill is reported and retained for retry or
+  escalation. The survival case was tested using a simulated process.
+- This is offline software/test validation, not definitive scientific
+  validation or operational readiness. The MT5 connection and demo
+  safety-gate test modules were excluded; no MT5 session was started.
+- MODE: DEMO; MT5_DEMO_TRADING_ENABLED: False;
+  STRATEGY_VALIDATION_POLICY: None.
+- Execution authorization: FALSE. Promotion authorization: FALSE.
+- RELEASE AUTHORIZED: FALSE.
+
+### Remaining roadmap items
+
+- Supported isolated-session launch and broader parameter binding; fixed
+  indicator/ATR bindings; daily risk continuity across windows.
+- Overnight equity, intratrade drawdown and realistic historical execution
+  assumptions; authoritative historical monetary evidence.
+- OOS policy and economic acceptance criteria; Learning Engine integration
+  and promotion gate.
+- Operational MT5/FTMO validation; autonomous persistent paper decision
+  cycle; dashboard state/risk integration; operational recovery and release
+  rollback; credential and GitHub-push safety gates.
+- The G.1 offline regression is complete. The two excluded test modules and
+  listed operational/scientific activities remain open.
+- This checkpoint supersedes the earlier pending-regression status; prior
+  roadmap history is retained.
+- RELEASE AUTHORIZED: FALSE.

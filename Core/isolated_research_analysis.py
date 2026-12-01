@@ -2,11 +2,123 @@
 
 import multiprocessing
 import math
+import threading
+import time
 
 from Core.strategy_research_worker import validate_research_parameters
 
 
-def _worker(connection, parameters):
+_IPC_THREADS = {}
+_IPC_THREADS_LOCK = threading.Lock()
+_NO_IPC_RESULT = object()
+_ALL_IPC_CONNECTIONS = object()
+
+
+def _active_ipc_threads(connection=_ALL_IPC_CONNECTIONS):
+    with _IPC_THREADS_LOCK:
+        return tuple(
+            (thread, operation)
+            for thread, (active_connection, operation) in _IPC_THREADS.items()
+            if (
+                connection is _ALL_IPC_CONNECTIONS
+                or active_connection is connection
+            )
+        )
+
+
+def _run_ipc_with_timeout(connection, operation, action, timeout, timeout_code):
+    result = []
+    error = []
+    thread_holder = {}
+
+    def run():
+        try:
+            result.append(action())
+        except BaseException as caught:
+            error.append(caught)
+        finally:
+            with _IPC_THREADS_LOCK:
+                _IPC_THREADS.pop(thread_holder["thread"], None)
+
+    thread = threading.Thread(
+        target=run,
+        daemon=True,
+        name="PhoenixResearchIPC-" + operation,
+    )
+    thread_holder["thread"] = thread
+    with _IPC_THREADS_LOCK:
+        _IPC_THREADS[thread] = (connection, operation)
+
+    try:
+        thread.start()
+    except BaseException:
+        with _IPC_THREADS_LOCK:
+            _IPC_THREADS.pop(thread, None)
+        raise
+
+    thread.join(timeout)
+
+    if thread.is_alive():
+        raise TimeoutError(
+            "{}: {}".format(timeout_code, thread.name)
+        )
+
+    if error:
+        raise error[0]
+
+    return result[0] if result else _NO_IPC_RESULT
+
+
+def _send_with_timeout(connection, payload, timeout):
+    _run_ipc_with_timeout(
+        connection,
+        "send",
+        lambda: connection.send(payload),
+        timeout,
+        "RESEARCH_WORKER_SEND_TIMEOUT",
+    )
+
+
+def _receive_with_timeout(connection, timeout):
+    result = _run_ipc_with_timeout(
+        connection,
+        "recv",
+        connection.recv,
+        timeout,
+        "RESEARCH_WORKER_RECV_TIMEOUT",
+    )
+
+    if result is _NO_IPC_RESULT:
+        raise EOFError
+
+    return result
+
+
+def _close_with_timeout(connection, timeout):
+    if connection is None:
+        return
+
+    active_close = [
+        thread.name
+        for thread, operation in _active_ipc_threads(connection)
+        if operation == "close"
+    ]
+    if active_close:
+        raise TimeoutError(
+            "RESEARCH_WORKER_CLOSE_THREAD_ACTIVE: "
+            + ", ".join(active_close)
+        )
+
+    _run_ipc_with_timeout(
+        connection,
+        "close",
+        connection.close,
+        timeout,
+        "RESEARCH_WORKER_CLOSE_TIMEOUT",
+    )
+
+
+def _worker(connection, parameters, timeout):
     try:
         from Config import settings
 
@@ -31,10 +143,13 @@ def _worker(connection, parameters):
             for key in parameters
         }
 
-        connection.send(("READY", applied))
+        _send_with_timeout(connection, ("READY", applied), timeout)
 
         while True:
-            request = connection.recv()
+            if not connection.poll(timeout):
+                raise TimeoutError("RESEARCH_WORKER_RECEIVE_TIMEOUT")
+
+            request = _receive_with_timeout(connection, timeout)
 
             if request is None:
                 break
@@ -48,19 +163,19 @@ def _worker(connection, parameters):
                 account_balance=balance,
             )
 
-            connection.send(("RESULT", result))
+            _send_with_timeout(connection, ("RESULT", result), timeout)
 
     except EOFError:
         pass
 
     except Exception as error:
         try:
-            connection.send(("ERROR", str(error)))
+            _send_with_timeout(connection, ("ERROR", str(error)), timeout)
         except Exception:
             pass
 
     finally:
-        connection.close()
+        _close_with_timeout(connection, timeout)
 
 
 class IsolatedResearchAnalysis:
@@ -78,12 +193,16 @@ class IsolatedResearchAnalysis:
         self.timeout = timeout
         self.connection = None
         self.process = None
+        self._unusable = False
 
     def _receive(self):
         if not self.connection.poll(self.timeout):
             raise TimeoutError("RESEARCH_WORKER_TIMEOUT")
 
-        status, payload = self.connection.recv()
+        status, payload = _receive_with_timeout(
+            self.connection,
+            self.timeout,
+        )
 
         if status == "ERROR":
             raise RuntimeError(payload)
@@ -100,7 +219,7 @@ class IsolatedResearchAnalysis:
         self.connection = parent
         self.process = context.Process(
             target=_worker,
-            args=(child, self.parameters),
+            args=(child, self.parameters, self.timeout),
             daemon=True,
         )
 
@@ -121,12 +240,18 @@ class IsolatedResearchAnalysis:
             raise
 
     def analyze(self, data, price, symbol, account_balance):
-        if self.process is None or not self.process.is_alive():
+        if (
+            self._unusable
+            or self.process is None
+            or not self.process.is_alive()
+        ):
             raise RuntimeError("RESEARCH_WORKER_UNAVAILABLE")
 
         try:
-            self.connection.send(
-                (data, price, symbol, account_balance)
+            _send_with_timeout(
+                self.connection,
+                (data, price, symbol, account_balance),
+                self.timeout,
             )
 
             status, result = self._receive()
@@ -136,39 +261,85 @@ class IsolatedResearchAnalysis:
 
             return result
 
-        except BaseException:
-            self.close()
+        except BaseException as operation_error:
+            self._unusable = True
+            try:
+                self.close()
+            except Exception as cleanup_error:
+                raise cleanup_error from operation_error
             raise
 
     def close(self):
         process = self.process
         connection = self.connection
+        self._unusable = True
+        errors = []
+        connection_closed = connection is None
+        process_closed = process is None
+        process_survived = False
 
         try:
             if connection is not None:
                 try:
-                    connection.send(None)
-                except (OSError, EOFError):
-                    pass
-                finally:
-                    connection.close()
+                    _close_with_timeout(
+                        connection,
+                        min(self.timeout, 1.0),
+                    )
+                    connection_closed = True
+                except Exception as error:
+                    errors.append(str(error))
 
-            if process is not None and process.pid is not None:
-                process.join(timeout=3)
-
-                if process.is_alive():
-                    process.terminate()
+            if process is not None:
+                if process.pid is None:
+                    process.close()
+                    process_closed = True
+                else:
                     process.join(timeout=3)
 
-                if process.is_alive():
-                    process.kill()
-                    process.join()
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=3)
 
-                process.close()
+                    if process.is_alive():
+                        process.kill()
+                        process.join(timeout=3)
+
+                    if process.is_alive():
+                        process_survived = True
+                        errors.append("RESEARCH_WORKER_SURVIVED_KILL")
+                    else:
+                        process.close()
+                        process_closed = True
 
         finally:
-            self.connection = None
-            self.process = None
+            active_threads = _active_ipc_threads(connection)
+            if active_threads:
+                errors.append(
+                    "RESEARCH_WORKER_IPC_THREADS_ACTIVE: "
+                    + ", ".join(
+                        "{} ({})".format(thread.name, operation)
+                        for thread, operation in active_threads
+                    )
+                )
+
+            if process_survived or (process is not None and not process_closed):
+                self.process = process
+            else:
+                self.process = None
+
+            if (
+                connection is not None
+                and (not connection_closed or active_threads)
+            ):
+                self.connection = connection
+            else:
+                self.connection = None
+
+        if errors:
+            raise RuntimeError(
+                "RESEARCH_WORKER_CLEANUP_FAILED: "
+                + "; ".join(dict.fromkeys(errors))
+            )
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()

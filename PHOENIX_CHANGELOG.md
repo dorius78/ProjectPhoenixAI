@@ -737,3 +737,27 @@ Base commit: df71ba4 (V10.4.9 FINAL).
 - Automatic DEMO and LIVE trading remain unauthorized.
 - GitHub push remains blocked pending credential verification.
 - RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - F.5.7.B / F.5.8 / G.1 FINAL / G.2 - 2026-12-01
+
+- Added positive synthetic three-window isolated walk-forward validation,
+  covering selection boundaries, capital carry-forward and economic checks.
+- Hardened IPC timeout and cleanup reporting. Residual IPC threads and
+  connections are retained and reported; affected analysis instances cannot
+  be reused. Processes surviving kill are retained and reported.
+- F.5.8 targeted suite: 19 passed in 10.73 seconds.
+- G.1 offline regression: 2306 passed, 0 failed, 0 skipped, 0 pytest
+  warnings; 620.61 seconds; EXIT_CODE=0.
+- Regression excluded the MT5 connection and demo safety-gate test modules.
+  No MT5 connection or trading activation took place.
+- HEAD remained `5a17d7566ce42caea7c931e55867ca35d95aea1e`; source hashes
+  were unchanged across the regression. Report:
+  `C:\PhoenixAI_SafeBackups\V105_G1_FINAL_20261201_203741.txt`.
+- Remaining work includes monetary evidence/OOS criteria, Learning Engine
+  integration, operational MT5/FTMO, paper-cycle, dashboard/risk,
+  recovery/rollback and credential/push gates.
+- Offline regression does not imply scientific validation or operational
+  authorization. MODE=DEMO; MT5_DEMO_TRADING_ENABLED=False;
+  STRATEGY_VALIDATION_POLICY=None.
+- Execution authorization: FALSE. Promotion authorization: FALSE.
+- RELEASE AUTHORIZED: FALSE.
