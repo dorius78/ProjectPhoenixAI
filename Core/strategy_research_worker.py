@@ -1,11 +1,13 @@
 import json
 import math
+import multiprocessing
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 
-SUPPORTED_PARAMETERS = frozenset({
+BRAIN_PARAMETERS = frozenset({
     "PHOENIX_WEIGHT_TREND",
     "PHOENIX_WEIGHT_EMA",
     "PHOENIX_WEIGHT_MACD",
@@ -18,6 +20,23 @@ SUPPORTED_PARAMETERS = frozenset({
     "PHOENIX_WEIGHT_ORDER_BLOCK",
     "PHOENIX_WEIGHT_LIQUIDITY",
 })
+
+INDICATOR_PARAMETERS = frozenset({
+    "EMA_FAST",
+    "EMA_SLOW",
+    "SMA_PERIOD",
+    "RSI_PERIOD",
+    "ATR_PERIOD",
+    "ADX_PERIOD",
+    "MACD_FAST",
+    "MACD_SLOW",
+    "MACD_SIGNAL",
+    "BOLLINGER_PERIOD",
+    "BOLLINGER_STD",
+})
+
+SUPPORTED_PARAMETERS = BRAIN_PARAMETERS | INDICATOR_PARAMETERS
+INTEGER_PARAMETERS = INDICATOR_PARAMETERS - {"BOLLINGER_STD"}
 
 
 def validate_research_parameters(parameters):
@@ -34,11 +53,42 @@ def validate_research_parameters(parameters):
         if not math.isfinite(value) or value < 0:
             raise ValueError("INVALID_PARAMETER_VALUE")
 
+        if key in INTEGER_PARAMETERS and (
+            type(value) is not int or value <= 0
+        ):
+            raise ValueError("INVALID_PARAMETER_VALUE")
+
+        if key == "BOLLINGER_STD" and value <= 0:
+            raise ValueError("INVALID_PARAMETER_VALUE")
+
+    if "EMA_FAST" in parameters or "EMA_SLOW" in parameters:
+        from Config import settings
+
+        ema_fast = parameters.get("EMA_FAST", settings.EMA_FAST)
+        ema_slow = parameters.get("EMA_SLOW", settings.EMA_SLOW)
+        if ema_fast >= ema_slow:
+            raise ValueError("INVALID_PARAMETER_COMBINATION")
+
+    if "MACD_FAST" in parameters or "MACD_SLOW" in parameters:
+        from Config import settings
+
+        macd_fast = parameters.get("MACD_FAST", settings.MACD_FAST)
+        macd_slow = parameters.get("MACD_SLOW", settings.MACD_SLOW)
+        if macd_fast >= macd_slow:
+            raise ValueError("INVALID_PARAMETER_COMBINATION")
+
     return dict(parameters)
 
 
-def evaluate_brain_isolated(*, parameters, analysis, risk):
+def validate_brain_research_parameters(parameters):
     parameters = validate_research_parameters(parameters)
+    if not set(parameters).issubset(BRAIN_PARAMETERS):
+        raise ValueError("UNSUPPORTED_PARAMETER")
+    return parameters
+
+
+def evaluate_brain_isolated(*, parameters, analysis, risk):
+    parameters = validate_brain_research_parameters(parameters)
 
     if not isinstance(analysis, dict) or not isinstance(risk, dict):
         raise ValueError("INVALID_ANALYSIS_INPUT")
@@ -95,7 +145,7 @@ def main():
 
     payload = json.load(sys.stdin)
 
-    parameters = validate_research_parameters(
+    parameters = validate_brain_research_parameters(
         payload["parameters"]
     )
 
@@ -137,6 +187,9 @@ def run_research_session(
     account_currency,
     sizing_provider,
     economic_inputs_provider,
+    analysis_engine=None,
+    worker_pid=None,
+    parent_pid=None,
 ):
     from Config import settings
 
@@ -151,7 +204,16 @@ def run_research_session(
     if settings.STRATEGY_VALIDATION_POLICY is not None:
         raise RuntimeError("UNEXPECTED_VALIDATION_POLICY")
 
-    if __name__ != "__main__":
+    current_process = multiprocessing.current_process()
+    parent_process = multiprocessing.parent_process()
+    if (
+        current_process.name == "MainProcess"
+        or current_process.daemon is not True
+        or worker_pid != os.getpid()
+        or parent_pid != os.getppid()
+        or parent_process is None
+        or parent_process.pid != parent_pid
+    ):
         raise RuntimeError("DEDICATED_WORKER_REQUIRED")
 
     for key in parameters:
@@ -167,11 +229,18 @@ def run_research_session(
         for key, value in parameters.items():
             setattr(settings, key, value)
 
-        from Core.analysis_engine import AnalysisEngine
         from Core.backtest_engine import BacktestEngine
         from Core.strategy_validator import StrategyValidator
 
-        analysis = AnalysisEngine()
+        if analysis_engine is None:
+            from Core.analysis_engine import AnalysisEngine
+
+            analysis = AnalysisEngine()
+        else:
+            if not callable(getattr(analysis_engine, "analyze", None)):
+                raise ValueError("INVALID_ANALYSIS_ENGINE")
+            analysis = analysis_engine
+
         engine = BacktestEngine()
 
         result = engine.run_quantitative_backtest(

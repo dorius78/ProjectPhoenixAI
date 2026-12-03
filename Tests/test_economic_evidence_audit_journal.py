@@ -45,6 +45,16 @@ def _store_report(journal, report_id="report-1", state="FORMALLY_CHECKED"):
     )
 
 
+def test_uuid_evidence_id_with_numeric_groups_is_accepted(tmp_path):
+    report = _report()
+    report["results"][0]["evidence_id"] = "12345678-1234-4234-8234-123456789012"
+    with EconomicEvidenceAuditJournal(tmp_path / "audit.sqlite") as journal:
+        report_ref = journal.record_report(
+            "report-numeric-uuid", report, recorded_at_utc=T0
+        )
+    assert report_ref["report_id"] == "report-numeric-uuid"
+
+
 def _append(journal, report_id, report_ref, decision, at, state="FORMALLY_CHECKED"):
     return journal.append_event(
         evidence_id=EVIDENCE_ID,
@@ -109,6 +119,27 @@ def test_approval_without_formal_verification_is_rejected(tmp_path):
                 journal, "report-1", report_ref, "APPROVE", T0 + timedelta(hours=1),
                 state="FORMAL_CHECK_INCOMPLETE",
             )
+
+
+def test_historical_approval_report_can_be_linked_without_promoting_evidence(tmp_path):
+    with EconomicEvidenceAuditJournal(tmp_path / "audit.sqlite") as journal:
+        report_ref = _store_report(
+            journal, "report-historical-approval", state="HISTORICAL_APPROVED"
+        )
+        event = _append(
+            journal,
+            "report-historical-approval",
+            report_ref,
+            "APPROVE",
+            T0 + timedelta(hours=1),
+            state="HISTORICAL_APPROVED",
+        )
+        integrity = journal.verify_integrity()
+        audit = journal.audit_evidence(EVIDENCE_ID, EVIDENCE_HASH)
+
+    assert event["formal_verification_result"] == "HISTORICAL_APPROVED"
+    assert integrity["valid"] is True
+    assert audit["model_eligible"] is False
 
 
 def test_approval_then_revocation_is_a_new_non_promoting_event(tmp_path):

@@ -7,6 +7,7 @@ Versione 7.1
 """
 
 from Logs.logger import Logger
+from Config import settings
 
 from .ema import EMA
 from .sma import SMA
@@ -37,20 +38,29 @@ class IndicatorManager:
 
     def get_indicators(self, data):
 
-        ema20 = self.ema.calculate(data, 20)
-        ema50 = self.ema.calculate(data, 50)
+        ema20 = self.ema.calculate(data, settings.EMA_FAST)
+        ema50 = self.ema.calculate(data, settings.EMA_SLOW)
 
-        sma20 = self.sma.calculate(data, 20)
+        sma20 = self.sma.calculate(data, settings.SMA_PERIOD)
 
-        rsi = self.rsi.calculate(data, 14)
+        rsi = self.rsi.calculate(data, settings.RSI_PERIOD)
 
-        macd, macd_signal, histogram = self.macd.calculate(data)
+        macd, macd_signal, histogram = self.macd.calculate(
+            data,
+            settings.MACD_FAST,
+            settings.MACD_SLOW,
+            settings.MACD_SIGNAL,
+        )
 
-        atr = self.atr.calculate(data, 14)
+        atr = self.atr.calculate(data, settings.ATR_PERIOD)
 
-        adx = self.adx.calculate(data, 14)
+        adx = self.adx.calculate(data, settings.ADX_PERIOD)
 
-        upper, middle, lower = self.bollinger.calculate(data)
+        upper, middle, lower = self.bollinger.calculate(
+            data,
+            settings.BOLLINGER_PERIOD,
+            settings.BOLLINGER_STD,
+        )
 
         price = float(data["Close"].iloc[-1])
 

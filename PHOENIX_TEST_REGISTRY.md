@@ -1451,3 +1451,423 @@ Base commit: df71ba4 (V10.4.9 FINAL).
 - MODE=DEMO; MT5_DEMO_TRADING_ENABLED=False;
   STRATEGY_VALIDATION_POLICY=None. Execution and promotion remain FALSE.
 - RELEASE AUTHORIZED: FALSE.
+
+## V10.5 G.2 PARAMETER-BINDING TARGETED VALIDATION
+
+- Command:
+  `python -m pytest -q Tests\test_isolated_research_analysis.py Tests\test_strategy_research_worker.py`
+- Result: 66 passed in 32.50 seconds; EXIT_CODE=0.
+- Coverage: all 11 Phoenix weights bind in the isolated Brain; all 11 supported
+  indicator settings affect real isolated AnalysisEngine outputs; parent
+  settings remain unchanged; ATR output reaches RiskManager; invalid periods
+  and non-Brain parameters are rejected.
+- Unsupported controls including EMA_PERIOD, STOP_LOSS_ATR, TAKE_PROFIT_ATR
+  and MAX_RISK remain rejected. No full regression or MT5 test was run.
+- Execution, promotion and release authorization remain FALSE.
+
+## V10.5 G.2 PARAMETER COMPATIBILITY AND DAILY RISK CONTINUITY
+
+- Command:
+  `python -B -m pytest -q Tests/test_backtest_quantitative_cycle.py Tests/test_isolated_research_analysis.py Tests/test_strategy_discovery_safety.py Tests/test_strategy_evaluation_protocol.py Tests/test_strategy_research_worker.py`
+- Result: 160 passed, 0 failed, 0 skipped, no pytest warnings; pytest
+  duration 45.12 seconds, wall duration 53.534 seconds; EXIT_CODE=0.
+- Coverage: 22 supported parameters across Strategy Discovery, FrozenStrategy
+  and isolated Walk-forward; valid/invalid period combinations; default
+  equivalence; actual integrated parameter application; and daily-risk
+  budget carry-forward between two windows on the same UTC day.
+- The risk test leaves less daily-risk headroom than the minimum-size position
+  requires and confirms rejection in the second window. UTC day-start context
+  is retained and checked. Cross-day reset and broader overnight equity
+  behavior are not established by this same-day fixture.
+- Report:
+  `C:\PhoenixAI_SafeBackups\V105_G2_BINDING_RISK_TESTS_20261201_225540.txt`.
+- Synthetic offline validation only. No full regression, MT5, trading,
+  promotion or release authorization.
+
+## V10.5 G.2 OVERNIGHT EQUITY AND INTRATRADE DRAWDOWN
+
+- Command:
+  `python -B -m pytest -q C:\ProjectPhoenixAI\Tests\test_backtest_quantitative_cycle.py C:\ProjectPhoenixAI\Tests\test_isolated_research_analysis.py C:\ProjectPhoenixAI\Tests\test_strategy_discovery_safety.py C:\ProjectPhoenixAI\Tests\test_strategy_evaluation_protocol.py C:\ProjectPhoenixAI\Tests\test_strategy_research_worker.py`
+- Result: 164 passed, 0 failed, 0 skipped, no pytest warnings; pytest
+  duration 41.39 seconds, wall duration 46.343735 seconds; EXIT_CODE=0.
+- Coverage: overnight position continues across UTC midnight with evidenced
+  Open-price mark-to-market equity; daily risk baseline uses marked equity;
+  StrategyValidator reconciles realized balances and observed drawdown;
+  missing overnight price/economic evidence fails closed; same-bar stop/target
+  ambiguity returns NOT_VALIDATED.
+- Captured report and original streams:
+  `C:\PhoenixAI_SafeBackups\V105_G2_OVERNIGHT_POSTREFINEMENT_TESTS_20261201_233133.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_OVERNIGHT_POSTREFINEMENT_TESTS_20261201_233133.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_OVERNIGHT_POSTREFINEMENT_TESTS_20261201_233133.stderr.bin`
+- OHLC cannot prove intrabar event order. Exact intratrade drawdown therefore
+  remains NOT_VALIDATED; published peak/drawdown cover observed bar-close and
+  UTC-day-Open equity only. Synthetic offline validation, not market evidence.
+- No general regression, MT5, trading, promotion or release authorization.
+
+## V10.5 G.2 HISTORICAL EXECUTION AND MONETARY AUTHORITY
+
+- Command:
+  `python -B -m pytest -q C:\ProjectPhoenixAI\Tests\test_backtest_quantitative_cycle.py C:\ProjectPhoenixAI\Tests\test_economic_model.py C:\ProjectPhoenixAI\Tests\test_backtest_economic_integration.py C:\ProjectPhoenixAI\Tests\test_strategy_evaluation_protocol.py`
+- Final result: 107 passed, 0 failed, 0 skipped; pytest duration 3.79
+  seconds, wall duration 5.029154 seconds; EXIT_CODE=0. Hashes of the 16
+  modified tracked files were unchanged during the run.
+- Coverage includes stop-gap fills at bar Open, conservative target-gap
+  limit fills, rejection when active-position Open is absent, observed
+  drawdown continuity across Walk-forward windows, and explicit BLOCKED
+  operational evidence status. Existing EconomicModel tests cover timestamped
+  costs, direct FX conversions, and rejection of missing/unverified evidence.
+- The prior overnight checkpoint reported 164 passing tests; it was not
+  rerun in this phase. Its equity fixture remains synthetic and exact
+  intratrade drawdown NOT_VALIDATED.
+- Report, raw output streams and hashes:
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234859.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234859.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234859.stderr.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234859.sha256.txt`
+- Initial run: 105 passed, 1 failed, EXIT_CODE=1, because the assertion still
+  expected realized-only drawdown 0 instead of observed-equity drawdown 4.
+  The failure was retained before the assertion was corrected:
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234611.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234611.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234611.stderr.bin`
+- Historical OHLC/cost authority is not authenticated: `Evidence.verified`
+  is a caller claim and no source-authority verifier or real historical
+  provider is configured. The operational gate remains BLOCKED; exact
+  intratrade drawdown, general regression, MT5, trading, promotion and release
+  are not validated or authorized.
+
+## V10.5 G.2 EVIDENCE BINDING COMPLETION - 2026-12-02
+
+- Command:
+  `python -B -m pytest -q C:\ProjectPhoenixAI\Tests\test_backtest_economic_integration.py C:\ProjectPhoenixAI\Tests\test_economic_evidence_store.py C:\ProjectPhoenixAI\Tests\test_economic_evidence_verifier.py C:\ProjectPhoenixAI\Tests\test_economic_evidence_audit_journal.py C:\ProjectPhoenixAI\Tests\test_economic_model.py`
+- Initial run: 73 passed, 2 failed, EXIT_CODE=1. Failure identified UUID
+  evidence IDs as rejected by the audit journal identifier validation.
+- Final run: 75 passed, 0 failed, 0 skipped, 0 pytest warnings; pytest wall
+  duration 87.00 seconds; EXIT_CODE=0.
+- Coverage: complete reviewed offline bindings remain BLOCKED and
+  `model_eligible=False`; mismatched evidence values are rejected even with
+  approved review artifacts; Evidence Store, verifier and audit journal
+  integrity remain isolated; EconomicModel keeps missing/unverified evidence
+  non-authorizing.
+- Final report and raw streams:
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000947.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000947.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000947.stderr.bin`
+- Failed-run report and raw streams are retained:
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000840.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000840.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000840.stderr.bin`
+- No full regression, MT5, trading, promotion or release authorization.
+  Binding remains offline-only; operational gate remains BLOCKED.
+
+## V10.5 G.2 MORNING REVALIDATION / OOS PROPOSAL - 2026-12-02
+
+- Previous 75-pass report remains historical; it is not the morning rerun.
+- First morning run: 74 passed, 1 failed, EXIT_CODE=1. The complete binding
+  path was reported incomplete because `_evidence_matches_record()` returned
+  no provenance match.
+- Second morning run: 74 passed, 1 failed, EXIT_CODE=1. A syntactically valid
+  UUID with an eight-digit numeric group was intermittently rejected by the
+  sensitive-identifier pattern.
+- Corrections: restored the complete source/reference/validity-interval
+  comparison in `_evidence_matches_record()`; UUIDs matching the dedicated
+  UUID grammar are accepted regardless of their numeric groups; added
+  `test_uuid_evidence_id_with_numeric_groups_is_accepted`.
+- Final requested five-file command:
+  `python -B -m pytest -q C:\ProjectPhoenixAI\Tests\test_backtest_economic_integration.py C:\ProjectPhoenixAI\Tests\test_economic_evidence_store.py C:\ProjectPhoenixAI\Tests\test_economic_evidence_verifier.py C:\ProjectPhoenixAI\Tests\test_economic_evidence_audit_journal.py C:\ProjectPhoenixAI\Tests\test_economic_model.py`
+- Result: 76 passed, 0 failed, 0 skipped; pytest 46.24 seconds; wall
+  47.321833 seconds; EXIT_CODE=0. All changed-file hashes were unchanged
+  during the run.
+- Report, original output streams and before/after SHA-256 listing:
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_PREP_20261202_091700\test_report.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_PREP_20261202_091700\targeted.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_PREP_20261202_091700\targeted.stderr.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_PREP_20261202_091700\source_sha256.csv`
+- OOS/economic criteria are documented as proposal only; no tests claim that
+  the policy is approved, no numeric acceptance thresholds were introduced,
+  and `STRATEGY_VALIDATION_POLICY` remains `None`. Synthetic test outputs are
+  not real-market evidence.
+- No general regression, MT5, trading, promotion or release authorization.
+  RELEASE AUTHORIZED: FALSE.
+
+## V10.5 G.2 OOS SCIENTIFIC POLICY DESIGN — 2026-12-02
+
+- Checkpoint acquisition uses the already recorded five-module result:
+  **76 passed, 0 failed, 0 skipped**. No tests, audits or regression suites
+  were repeated for this documentation-only proposal.
+- Backup of the 24 pre-existing modified/untracked files verified
+  **24/24 SHA-256 matches** before register edits:
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_POLICY_PROPOSAL_20261202_202438`
+  (`manifest_sha256.csv`). The source/test changes were preserved.
+- Technical proposal and unapproved candidate thresholds:
+  `Docs/OOS_SCIENTIFIC_VALIDATION_POLICY_PROPOSAL_V1.md`.
+  State is `PROPOSED_PENDING_APPROVAL`; synthetic test evidence is not
+  scientific market evidence.
+- `STRATEGY_VALIDATION_POLICY=None`; no operational code, MT5, trading,
+  strategy promotion or release was activated. RELEASE AUTHORIZED: FALSE.
+
+## V10.5 G.2 OOS POLICY CONTRACT — TARGETED VALIDATION (2026-12-02)
+
+- Pre-change backup includes all 25 modified/untracked files, including the
+  proposal, SHA-256 verified 25/25:
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_POLICY_IMPL_20261202_210859`
+  (`manifest_sha256.csv`).
+- Targeted command:
+  `python -B -m pytest -q Tests/test_scientific_validation_policy.py Tests/test_strategy_validator.py Tests/test_strategy_evaluation_protocol.py`
+- Result: **108 passed**, exit code **0**, 2.31 seconds. The existing G.2
+  76-test result was not rerun; no general regression was run.
+- Raw streams and exit code:
+  `focused_tests\targeted.stdout.bin`,
+  `focused_tests\targeted.stderr.bin`, `focused_tests\exit_code.txt`.
+  Stream SHA-256: stdout
+  `342dbe482278665ea58a1effc7105d803e50f3d1f9736f2fa1f3b3cff870a00c`;
+  stderr `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- Coverage includes positive tri-state contract, unresolved decisions,
+  invalid profiles/parameters, H1/H4/D1, sample and risk boundaries,
+  PF tiers, synthetic evidence exclusion, holdout reuse, missing authority
+  and fingerprint tampering.
+- Policy remains partial; `STRATEGY_VALIDATION_POLICY=None`,
+  `promotion_authorized=False`; no MT5, trading, commit, push or release.
+  RELEASE AUTHORIZED: FALSE.
+
+## V10.5 G.2 OOS STATISTICAL INFERENCE — TARGETED VALIDATION (2026-12-02)
+
+- Pre-change backup: all 27 modified/untracked worktree files, including the
+  existing policy and tests, SHA-256 verified 27/27:
+  `C:\PhoenixAI_SafeBackups\V105_OOS_STATISTICAL_INFERENCE_20261202_213507`
+  (`manifest_sha256.csv`).
+- Final targeted command:
+  `python -B -m pytest -q Tests/test_scientific_validation_policy.py Tests/test_oos_statistical_inference.py`
+- Final result: **52 passed**, exit code **0**, 1.28 seconds. Final stdout
+  SHA-256 `f01ee38f769d75f2f2a55df96c92b53c76d9d4253e0d587c8acf0e1cd664fb41`;
+  stderr SHA-256
+  `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- All ten test invocations are retained in distinct `runs\run_00x_targeted`
+  directories with original `stdout.bin`, `stderr.bin`, actual exit code,
+  source SHA-256 before/after and stream digests. Summary:
+  `C:\PhoenixAI_SafeBackups\V105_OOS_STATISTICAL_INFERENCE_20261202_213507\run_index.csv`.
+  The earlier failed iterations are preserved, not overwritten.
+- Coverage: deterministic paired moving blocks and seed binding, explicit
+  statistic/measurement/observation units, one-sided
+  confidence, Holm step-down/boundary/mixed endpoint rejection, complete and
+  incomplete families, sample/profile/policy fingerprint binding, sample
+  floors, chronological order, invalid/non-finite observations, run parameter
+  validation, zero-effect metric and undefined profit factor.
+- No G.2 76-test rerun or general regression. Policy remains partial;
+  `STRATEGY_VALIDATION_POLICY=None`, promotion is never authorized. Source
+  authority, endpoint/baseline decisions, a durable attempt/holdout ledger and
+  input construction from verified economic observations remain outstanding.
+  No commit, push, MT5, trading or release. RELEASE AUTHORIZED: FALSE.
+- `git diff --check`: PASS, exit 0; Git emitted only existing LF/CRLF
+  conversion warnings. Supplemental whitespace validation passed for the
+  untracked files while preserving four intentional Markdown hard-break lines.
+- Final changed-source hashes:
+  `C:\PhoenixAI_SafeBackups\V105_OOS_STATISTICAL_INFERENCE_20261202_213507\source_sha256_final.csv`.
+  The diff/whitespace validation logs and hashes are indexed in
+  `verification_runs_index.csv`.
+
+## V10.5 G.3 OOS ECONOMIC ROBUSTNESS — TARGETED VALIDATION (2026-12-02)
+
+- Pre-change backup: 29/29 modified/untracked worktree files copied and
+  SHA-256 verified before implementation:
+  `C:\PhoenixAI_SafeBackups\V105_OOS_ECONOMIC_ROBUSTNESS_20261202_2157\initial_snapshot`
+  with `initial_manifest.csv` and `initial_manifest.sha256`. The final
+  post-documentation snapshot and its independently verified manifest are in
+  the same backup directory; see `final_manifest.csv`.
+- Targeted final run: `python -B -m pytest -q
+  Tests/test_oos_economic_robustness.py
+  Tests/test_scientific_validation_policy.py
+  Tests/test_backtest_quantitative_cycle.py`.
+- Result: **151 passed**, exit code **0**. Original stdout, empty stderr,
+  actual exit code, stream SHA-256 and source SHA-256 before/after are
+  retained under
+  `C:\PhoenixAI_SafeBackups\V105_OOS_ECONOMIC_ROBUSTNESS_20261202_2157\runs\run_009_targeted_final`.
+  The earlier test attempts are retained in separate run directories and
+  were not overwritten.
+- Coverage includes all four independently repriced scenarios, combined
+  stress without double counting, ledger reconciliation and source/policy/
+  profile binding, tamper rejection, invalid and synthetic evidence,
+  accounting risk boundaries, Phoenix/FTMO buffers, and end-to-end consumption
+  of a BacktestEngine/walk-forward report. `151 passed` is an offline
+  software result; synthetic evidence cannot be promoted.
+- `git diff --check`: PASS, exit 0. Final untracked-file whitespace scan:
+  PASS, exit 0; intentional Markdown hard breaks are recorded in verification
+  evidence. Final HEAD remains
+  `a66cd5bcad6d73a812c640333478b9d8fb86de45`; `STRATEGY_VALIDATION_POLICY=None`.
+- Remaining: financing-credit treatment approval, authoritative historical
+  source, complete execution/intratrade and per-trade stop-risk evaluation,
+  and outstanding baseline/holdout/regime/metric and durable ledger decisions.
+  No G.2 76-test rerun or general regression, commit, push, MT5, trading or
+  release. RELEASE AUTHORIZED: FALSE.
+
+## V10.5 G.4 DURABLE SCIENTIFIC VALIDATION LIFECYCLE — TARGETED VALIDATION (2026-12-02)
+
+- Recovery comparison: checkpoint `V105_OOS_ECONOMIC_ROBUSTNESS_20261202_2157`
+  contains 32 manifest entries. Two existing sources changed after that snapshot
+  (`Core/scientific_validation_policy.py`, `Core/strategy_evaluation_protocol.py`);
+  two files were added (`Database/scientific_lifecycle.py`,
+  `Tests/test_scientific_lifecycle.py`). No G.4 run evidence was present in the
+  previous checkpoint. Other prior local changes were preserved.
+- Pre-edit verified snapshot: 34/34 changed and untracked files copied to
+  `C:\PhoenixAI_SafeBackups\G4_CODEX_RECOVERY_20261202_230231\snapshot`.
+  Manifest SHA-256:
+  `cac8167d0ca85914426ac11f32e6e6a4ca528dc4d40848229e2fc9fe804bbf67`.
+- Final post-checkpoint snapshot: `final_snapshot` with per-file hashes in
+  `final_manifest.csv`; the independently computed manifest digest and
+  verification summary are recorded in `final_manifest.sha256` and
+  `final_verification_summary.txt` in the same backup directory.
+- Initial focused command: `python -B -m pytest -q
+  Tests/test_scientific_lifecycle.py Tests/test_oos_statistical_inference.py`;
+  **44 passed**, exit 0. Output SHA-256
+  `02c68d156986bd24eef3cb773148dcc5a8d6f12b539e37df49c4ee51faed9c7a`.
+- Added lifecycle regressions for replay/idempotent assessment after reopen and
+  process death immediately after result commit. First run exposed a syntax error
+  in the test subprocess (`def` after a semicolon): **1 failed, 21 passed**;
+  raw failure is retained in `runs\run_002_lifecycle_replay_crash` and was not
+  overwritten. The harness was corrected; final command `python -B -m pytest -q
+  Tests/test_scientific_lifecycle.py`: **22 passed**, exit 0, 15.47 s. Output
+  SHA-256 `ae5d6e5d28a825b102e7f81da558383ea4bd14afd10751f65cd9394167775715`;
+  stderr SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+- Coverage: sealed complete Holm family, failed/interrupted attempt retention,
+  holdout one-shot commit-before-read, post-reopen replay and receipt, concurrent
+  attempts/consumers, SQLite integrity/tampering/rollback, and crash recovery
+  before and after commit. All evidence is synthetic; this is not market evidence.
+- `git diff --check`: PASS (exit 0; existing LF/CRLF warnings only). Runtime
+  setting rechecked as `STRATEGY_VALIDATION_POLICY=None`. G.4 offline lifecycle:
+  PASS; real scientific validation: INCOMPLETE pending source authority, policy
+  decisions, economic sample integration, full execution-risk treatment and
+  external archive custody. No general regression, MT5, trading, promotion,
+  commit, push or release. RELEASE AUTHORIZED: FALSE.
+
+
+## V10.5 B.4.1 - Scientific decisions - 2026-12-03
+
+Owner-approved research criteria:
+
+- Primary baseline: CASH / NO TRADE.
+- Optional secondary benchmark, preregistered.
+- Primary endpoint: daily net return versus baseline.
+- Final chronological holdout: last 20% of usable
+  history, with a minimum duration of 12 months.
+  Actual dates remain unresolved.
+- At least 80% of evaluation windows profitable.
+- Positive aggregate net result excluding the
+  best-performing window.
+- Stressed profit factor at least 1.00 and
+  non-negative stressed net result.
+- Win rate assessed against net payoff and costs,
+  without a universal fixed percentage.
+- Financing debits stressed by 1.5x.
+- Financing credits reduced to zero under stress.
+- Regime families: trend, range, high volatility,
+  low volatility. Exact causal definitions pending.
+- Bootstrap parameters determined using development
+  data and frozen before validation.
+- Historical evidence must be specific to the
+  broker, instrument, account and relevant period.
+- Source authentication and independent custody
+  are required; SHA-256 alone is not authentication.
+
+Previously approved thresholds remain unchanged.
+
+G.4 durable scientific lifecycle is implemented
+and has passed focused offline tests.
+
+Remaining: exact statistical parameters, holdout
+dates, causal regime definitions, historical source
+authority, independent custody, authenticated
+economic samples, complete execution and intratrade
+risk simulation, and final policy attestation.
+
+These decisions are approved for implementation.
+They do not constitute final policy activation.
+
+Documentation-only checkpoint. No tests repeated.
+STRATEGY_VALIDATION_POLICY=None.
+No promotion, MT5, trading, commit or push.
+RELEASE AUTHORIZED: FALSE.
+
+## V10.5 B.4.2 - Financing stress integration - 2026-12-03
+
+Status: OFFLINE TARGETED VALIDATION PASS.
+
+- Financing debits and credits are recorded separately.
+- Individual financing postings retain monetary amounts.
+- Ledger totals are reconciled against individual postings.
+- Duplicate financing evidence and inconsistent totals are rejected.
+- Baseline and slippage-only scenarios preserve financing.
+- Cost stress and combined stress multiply debits by 1.5
+  and eliminate financing credits.
+- Economic stress protocol: PHX_OOS_ACCOUNTING_COST_STRESS_V2.
+- Scientific policy version: 0.3.0.
+- Previous policy version: 0.2.0.
+- Targeted integrated tests: 233 passed in 33.88s.
+- Exit code: 0.
+- Source hashes, Git status and HEAD unchanged during tests.
+- Test evidence: C:\PhoenixAI_SafeBackups\V105_B42G1_VALIDATION_20261203_094306_709295
+- Earlier conflicting financing-credit treatment is superseded
+  by the approved treatment recorded in B.4.1.
+- External source authenticity and independent FX verification
+  remain unvalidated.
+- Remaining scientific policy decisions and historical validation
+  remain open.
+- No full regression performed at this checkpoint.
+- STRATEGY_VALIDATION_POLICY remains None.
+- DEMO execution and LIVE remain disabled.
+- Release authorized: FALSE.
+
+
+## V10.5 B43C5 - Net economic scientific validation
+
+Date: 2026-12-03
+Technical status: PASS
+Targeted integrated validation: 234 passed in 30.60s.
+Workspace integrity: 36/36 verified.
+Reviewed source hashes: 2/2 verified.
+
+Completed:
+- Net winning and losing trade amounts.
+- Average net win and average net loss.
+- Net payoff ratio.
+- Net expectancy per trade.
+- Economic breakeven win rate for nonzero trades.
+- Walk-forward economic aggregation and reconciliation.
+- Winning, losing, mixed, breakeven and no-trade coverage.
+- Scientific economic viability gate.
+- Profit Factor gate precedence preserved.
+- Combined stress net_pnl producer-consumer alignment.
+- Rejection of inconsistent or tampered economic metrics.
+
+Safety:
+- Synthetic evidence is not authenticated historical evidence.
+- Scientific policy remains inactive.
+- Promotion and execution remain unauthorized.
+- No MT5 connection or order execution performed.
+- Release authorized: FALSE.
+
+Known limitations:
+- Undefined Profit Factor synthetic fixture consistency.
+- No-trade status contract remains provisional.
+- Full regression has not been executed.
+- Authenticated historical evidence remains pending.
+- Full execution and intratrade stress risk remain pending.
+
+Checkpoint:
+C:/PhoenixAI_SafeBackups/V105_B43C5_FINAL_20261203_180012_108143
+
+Evidence:
+C:/PhoenixAI_SafeBackups/V105_B43C5B34_20261203_175807_264307/PYTEST_REPORT.txt
+
+Validation scope:
+- Tests/test_scientific_validation_policy.py
+- Tests/test_oos_economic_robustness.py
+- Tests/test_backtest_quantitative_cycle.py
+- Tests/test_strategy_evaluation_protocol.py
+- Tests/test_strategy_validator.py
+- Tests/test_scientific_lifecycle.py
+- Tests/test_oos_statistical_inference.py
+- Tests/test_backtest_economic_integration.py
+
+Test exit code: 0.
+Tests reexecuted during documentation update: NO.
+Full regression: PENDING.

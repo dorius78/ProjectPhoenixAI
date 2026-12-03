@@ -192,6 +192,39 @@ def test_frozen_strategy_reproducibility(window):
     assert first.digest == second.digest
 
 
+def test_all_22_research_parameters_freeze_and_verify(window):
+    from Core.strategy_research_worker import BRAIN_PARAMETERS
+
+    parameters = {key: 1 for key in BRAIN_PARAMETERS}
+    parameters.update({
+        "EMA_FAST": 10,
+        "EMA_SLOW": 20,
+        "SMA_PERIOD": 15,
+        "RSI_PERIOD": 11,
+        "ATR_PERIOD": 10,
+        "ADX_PERIOD": 12,
+        "MACD_FAST": 5,
+        "MACD_SLOW": 15,
+        "MACD_SIGNAL": 3,
+        "BOLLINGER_PERIOD": 18,
+        "BOLLINGER_STD": 1.5,
+    })
+
+    strategy = freeze_strategy(parameters, window)
+
+    assert verify_frozen_strategy(strategy)
+    assert dict(strategy.parameters) == parameters
+
+
+@pytest.mark.parametrize("parameters", [
+    {"EMA_FAST": 50, "EMA_SLOW": 50},
+    {"MACD_FAST": 26, "MACD_SLOW": 26},
+])
+def test_frozen_strategy_rejects_invalid_period_combinations(window, parameters):
+    with pytest.raises(ValueError):
+        freeze_strategy(parameters, window)
+
+
 @pytest.mark.parametrize("case", [
     "parameters",
     "digest",
@@ -368,3 +401,55 @@ def test_walk_forward_invalid_dataset(dataset, case):
             selection_bars=200,
             evaluation_bars=50,
         )
+
+
+def test_walk_forward_equity_drawdown_reconciles_across_windows():
+    from datetime import datetime, timedelta, timezone
+    from decimal import Decimal as D
+
+    from Core.strategy_evaluation_protocol import (
+        _reconcile_walk_forward_equity,
+    )
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def window(initial, final, levels, offset):
+        curve = [
+            {
+                "timestamp": (start + timedelta(minutes=offset + index)).isoformat(),
+                "equity": D(value),
+            }
+            for index, value in enumerate(levels)
+        ]
+        return {
+            "initial_capital": D(initial),
+            "result": {
+                "monetary_balance": D(final),
+                "mark_to_market": {
+                    "status": "VALIDATED",
+                    "equity_curve": curve,
+                    "intratrade_drawdown": {
+                        "status": "NOT_VALIDATED",
+                    },
+                },
+            },
+        }
+
+    windows = [
+        window("10000", "10300", ["10000", "10400", "10300"], 0),
+        window("10300", "10250", ["10300", "10250"], 3),
+    ]
+
+    result = _reconcile_walk_forward_equity(windows, D("10000"))
+
+    assert result["peak_equity"] == D("10400")
+    assert result["max_observed_drawdown"] == D("150")
+    assert result["observations"] == 5
+    assert result["intratrade_drawdown_status"] == "NOT_VALIDATED"
+
+    windows[1]["result"]["mark_to_market"]["equity_curve"][0][
+        "timestamp"
+    ] = windows[0]["result"]["mark_to_market"]["equity_curve"][-1][
+        "timestamp"
+    ]
+    assert _reconcile_walk_forward_equity(windows, D("10000")) is None

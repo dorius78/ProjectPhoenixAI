@@ -1,9 +1,10 @@
 """Validate strategy results against an approved, reproducible evaluation policy."""
 
 import math
-from datetime import date
+from datetime import date, datetime
 
 from Config import settings
+from Core.economic_model import EconomicModelV1
 from Logs.logger import Logger
 
 
@@ -157,6 +158,7 @@ class StrategyValidator:
                         provenance = row.get("provenance")
                         if not isinstance(provenance, dict):
                             raise ValueError
+                        EconomicModelV1.financing_components(row)
                         financing_evidence = [
                             evidence
                             for key, evidence in provenance.items()
@@ -303,6 +305,7 @@ class StrategyValidator:
                     spread = number(row["spread_cost"])
                     commission = number(row["commission_cost"])
                     slippage = number(row["slippage_cost"])
+                    EconomicModelV1.financing_components(row)
                     financing = number(row["financing_cost"])
 
                     if min(spread, commission, slippage) < 0:
@@ -382,6 +385,9 @@ class StrategyValidator:
             if calculated is None:
                 return rejected("ECONOMIC_RECONCILIATION_FAILED")
 
+            if self.reconcile_mark_to_market(result) is None:
+                return rejected("MARK_TO_MARKET_RECONCILIATION_FAILED")
+
             reported = result["net_metrics"]
 
             if not isinstance(reported, dict):
@@ -420,6 +426,197 @@ class StrategyValidator:
 
         except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
             return rejected("INVALID_QUANTITATIVE_RESULT")
+
+    @staticmethod
+    def reconcile_mark_to_market(result):
+        """Recompute observed equity peaks and drawdown without intrabar guesses."""
+        from decimal import Decimal
+
+        try:
+            report = result["mark_to_market"]
+            metrics = result["net_metrics"]
+            economics = result["economic_validation"]
+            curve = report["equity_curve"]
+
+            if (
+                not isinstance(report, dict)
+                or set(report) != {
+                    "status",
+                    "reason",
+                    "account_currency",
+                    "equity_curve",
+                    "peak_equity",
+                    "max_observed_drawdown",
+                    "drawdown_basis",
+                    "open_position_observations",
+                    "intratrade_drawdown",
+                    "execution_authorized",
+                    "promotion_authorized",
+                }
+                or report["status"] != "VALIDATED"
+                or report["reason"] is not None
+                or report["execution_authorized"] is not False
+                or report["promotion_authorized"] is not False
+                or report["drawdown_basis"]
+                != "observed_bar_close_and_utc_day_open"
+                or report["account_currency"]
+                != economics["account_currency"]
+                or not isinstance(curve, list)
+                or not curve
+            ):
+                return None
+
+            def decimal_value(value):
+                if not isinstance(value, Decimal) or not value.is_finite():
+                    raise ValueError
+                return value
+
+            initial = decimal_value(metrics["initial_capital"])
+            if initial <= 0:
+                return None
+
+            required_row = {
+                "sequence",
+                "timestamp",
+                "observation",
+                "closed_trade_count",
+                "realized_balance",
+                "unrealized_net_pnl",
+                "equity",
+            }
+            valid_observations = {
+                "BACKTEST_START",
+                "WINDOW_START",
+                "UTC_DAY_OPEN",
+                "POSITION_OPEN",
+                "BAR_CLOSE",
+                "TRADE_CLOSE",
+            }
+            previous_time = None
+            peak = initial
+            drawdown = Decimal("0")
+            realized_balance = initial
+            closed_trade_count = 0
+            cost_ledger = economics["cost_ledger"]
+            if not isinstance(cost_ledger, list):
+                return None
+
+            for index, row in enumerate(curve):
+                if (
+                    not isinstance(row, dict)
+                    or set(row) != required_row
+                    or type(row["sequence"]) is not int
+                    or row["sequence"] != index
+                    or type(row["timestamp"]) is not str
+                    or row["observation"] not in valid_observations
+                    or type(row["closed_trade_count"]) is not int
+                ):
+                    return None
+
+                observed_at = datetime.fromisoformat(row["timestamp"])
+                if (
+                    observed_at.tzinfo is None
+                    or observed_at.utcoffset() is None
+                    or (
+                        previous_time is not None
+                        and observed_at < previous_time
+                    )
+                ):
+                    return None
+                previous_time = observed_at
+
+                realized = decimal_value(row["realized_balance"])
+                unrealized = decimal_value(row["unrealized_net_pnl"])
+                equity = decimal_value(row["equity"])
+
+                if row["observation"] == "TRADE_CLOSE":
+                    if (
+                        row["closed_trade_count"]
+                        != closed_trade_count + 1
+                        or closed_trade_count >= len(cost_ledger)
+                    ):
+                        return None
+                    trade_row = cost_ledger[closed_trade_count]
+                    if (
+                        trade_row["trade_index"] != closed_trade_count
+                        or trade_row["status"] != "VALIDATED"
+                    ):
+                        return None
+                    realized_balance += Decimal(str(trade_row["net_pnl"]))
+                    closed_trade_count += 1
+                elif row["closed_trade_count"] != closed_trade_count:
+                    return None
+
+                if (
+                    realized <= 0
+                    or equity <= 0
+                    or equity != realized + unrealized
+                    or realized != realized_balance
+                ):
+                    return None
+
+                if index == 0 and (
+                    row["observation"] != "BACKTEST_START"
+                    or realized != initial
+                    or unrealized != 0
+                    or equity != initial
+                ):
+                    return None
+
+                peak = max(peak, equity)
+                drawdown = max(drawdown, peak - equity)
+
+            if (
+                decimal_value(report["peak_equity"]) != peak
+                or decimal_value(report["max_observed_drawdown"])
+                != drawdown
+                or curve[-1]["equity"] != result["monetary_balance"]
+                or closed_trade_count != len(cost_ledger)
+                or realized_balance != result["monetary_balance"]
+            ):
+                return None
+
+            open_observations = report["open_position_observations"]
+            intratrade = report["intratrade_drawdown"]
+            if (
+                type(open_observations) is not int
+                or open_observations < 0
+                or not isinstance(intratrade, dict)
+                or set(intratrade)
+                != {"status", "max_drawdown", "reason"}
+            ):
+                return None
+
+            position_opened = any(
+                row["observation"] == "POSITION_OPEN"
+                for row in curve
+            )
+            if open_observations:
+                if (
+                    not position_opened
+                    or intratrade["status"] != "NOT_VALIDATED"
+                    or intratrade["max_drawdown"] is not None
+                    or intratrade["reason"]
+                    != "OHLC_INTRABAR_SEQUENCE_UNAVAILABLE"
+                ):
+                    return None
+            elif (
+                position_opened
+                or intratrade["status"] != "NOT_APPLICABLE"
+                or intratrade["max_drawdown"] is not None
+                or intratrade["reason"] is not None
+            ):
+                return None
+
+            return {
+                "account_currency": report["account_currency"],
+                "peak_equity": peak,
+                "max_observed_drawdown": drawdown,
+                "observations": len(curve),
+                "intratrade_drawdown_status": intratrade["status"],
+            }
+        except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+            return None
 
     def validate(self, result, criteria):
         if not isinstance(result, dict):

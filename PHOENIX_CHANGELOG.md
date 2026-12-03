@@ -761,3 +761,334 @@ Base commit: df71ba4 (V10.4.9 FINAL).
   STRATEGY_VALIDATION_POLICY=None.
 - Execution authorization: FALSE. Promotion authorization: FALSE.
 - RELEASE AUTHORIZED: FALSE.
+
+- G.2 parameter-binding progress (2026-12-01): IndicatorManager now binds
+  EMA_FAST, EMA_SLOW, SMA_PERIOD, RSI_PERIOD, ATR_PERIOD, ADX_PERIOD,
+  MACD_FAST, MACD_SLOW, MACD_SIGNAL, BOLLINGER_PERIOD and BOLLINGER_STD
+  dynamically in the isolated AnalysisEngine; operational defaults remain
+  unchanged. Tests exercise all 11 Phoenix weights and indicator parameters:
+  66 passed in 32.50 seconds, EXIT_CODE=0.
+- Brain-only evaluation rejects indicator settings. EMA_PERIOD,
+  STOP_LOSS_ATR, TAKE_PROFIT_ATR and MAX_RISK remain unsupported; effective
+  RiskManager stop/target behavior remains 1x/2x ATR.
+- G.2 daily risk continuity: Walk-forward carries the day-start balance
+  between windows on the same UTC day and resets on a UTC-day transition.
+  Synthetic test leaves less daily-risk headroom than the minimum-size
+  position requires and confirms rejection in the next window.
+- Targeted five-module validation: 160 passed, 0 failed, 0 skipped, no pytest
+  warnings; pytest duration 45.12 seconds, wall duration 53.534 seconds;
+  EXIT_CODE=0. Report:
+  `C:\PhoenixAI_SafeBackups\V105_G2_BINDING_RISK_TESTS_20261201_225540.txt`.
+- Overnight equity, intratrade drawdown, authoritative historical evidence
+  and other roadmap work remain open. No general regression, MT5 access,
+  trading activation, promotion or release authorization.
+
+- G.2 overnight equity: open positions can cross UTC midnight only when the
+  next candle supplies Open and EconomicModel validates the monetary mark.
+  The day-start risk baseline includes marked equity; missing price or
+  economic evidence returns NOT_VALIDATED. StrategyValidator reconciles the
+  realized ledger and observed bar-close/day-open equity peaks and drawdown.
+- Ambiguous candles touching both stop and target return
+  `INTRABAR_EXIT_ORDER_AMBIGUOUS`. OHLC does not establish intrabar order, so
+  exact intratrade drawdown remains NOT_VALIDATED; no sequence is assumed.
+- Targeted five-module run: 164 passed, 0 failed, 0 skipped, no pytest
+  warnings; pytest 41.39 seconds, wall 46.343735 seconds; EXIT_CODE=0.
+  Raw-capture report:
+  `C:\PhoenixAI_SafeBackups\V105_G2_OVERNIGHT_POSTREFINEMENT_TESTS_20261201_233133.txt`.
+- Synthetic offline validation only. Historical execution/economic evidence,
+  intratrade drawdown and other roadmap work remain open. No MT5/trading
+  activation; execution, promotion and release remain FALSE.
+
+### G.2 Historical execution and monetary authority
+
+- BacktestEngine now validates supplied OHLC ordering, requires Open for
+  active-position bars, fills a stop gap at the observed Open and a target gap
+  at its limit; ambiguous intrabar ordering fails closed.
+- Walk-forward aggregate drawdown now carries the equity peak across
+  chronologically ordered window curves and reports realized-only drawdown
+  separately. Exact intratrade drawdown remains NOT_VALIDATED.
+- Existing EconomicModel contracts continue to require time-valid evidence
+  for costs and instrument terms and explicit direct FX conversions per
+  timestamp. Missing, stale or unverified inputs are rejected.
+- No authenticated historical data provider or source-authority verifier is
+  configured. `Evidence.verified` is caller-supplied and not proof of
+  authenticity; quantitative outputs explicitly expose a BLOCKED operational
+  gate. Synthetic fixtures remain synthetic.
+- Targeted tests: 107 passed, 0 failed, 0 skipped; pytest 3.79 seconds, wall
+  5.029154 seconds; EXIT_CODE=0. Report:
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234859.txt`.
+  The earlier run had 105 passed, 1 failed, EXIT_CODE=1 due to a stale
+  realized-only drawdown expectation; its report/raw streams are preserved:
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234611.txt`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234611.stdout.bin`
+  `C:\PhoenixAI_SafeBackups\V105_G2_HISTORICAL_TARGETED_TESTS_20261201_234611.stderr.bin`.
+  After correcting that assertion, the final targeted run passed. No full
+  regression, MT5 or trading.
+
+### G.2 evidence binding completion (2026-12-02)
+
+- Corrected the audit journal so valid UUID evidence IDs are accepted while
+  malformed or sensitive identifiers remain rejected.
+- Offline binding tests now confirm that approved review artifacts do not
+  authenticate source authority and do not enable `model_eligible`.
+- Five-file targeted suite: 75 passed, 0 failed, 0 skipped, EXIT_CODE=0.
+  Final report and raw streams are preserved under
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000947.*`.
+- The prior run, 73 passed and 2 failed with EXIT_CODE=1, is retained under
+  `C:\PhoenixAI_SafeBackups\V105_G2_EVIDENCE_BINDING_TARGETED_20261202_000840.*`.
+- Offline-only binding, `model_eligible=False` and
+  `operational_gate=BLOCKED` remain unchanged. No MT5/trading, general
+  regression, promotion or release authorization was performed.
+
+### G.2 morning fixes and OOS policy proposal (2026-12-02)
+
+- Repaired unreachable evidence-to-record provenance matching and removed
+  the false-positive sensitive-data rejection for syntactically valid UUIDs.
+  Added a deterministic numeric-group UUID regression test.
+- Morning targeted attempts before the final correction each produced
+  74 passed, 1 failed, EXIT_CODE=1. Final five-file run: 76 passed,
+  EXIT_CODE=0; raw streams and source hashes are retained under
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_PREP_20261202_091700`.
+- Added an OOS/economic acceptance-criteria proposal to the official roadmap
+  and state: net-of-cost return, account-currency observed drawdown, profit
+  factor/win rate, sample size and uncertainty, window robustness/stability,
+  verified costs, data quality and leakage control.
+- The proposal has no final numeric thresholds and remains pending explicit
+  approval. No strategy-validation policy was activated; the existing
+  StrategyValidator, evaluation protocol, walk-forward and Learning Engine
+  remain the planned integration points.
+- Synthetic and real results remain distinct. Historical source authority
+  is still unconfigured, evidence binding remains offline-only,
+  `model_eligible=False`, and `operational_gate=BLOCKED`.
+- No general regression, MT5 or trading. RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - G.2 OOS SCIENTIFIC VALIDATION POLICY PROPOSAL - 2026-12-02
+
+- Documented the concrete OOS proposal in
+  `Docs/OOS_SCIENTIFIC_VALIDATION_POLICY_PROPOSAL_V1.md` and linked it from
+  the Master State, roadmap and test registry.
+- Identified existing StrategyValidator, StrategyEvaluationProtocol,
+  walk-forward, EconomicModel and Learning Engine behavior separately from
+  the missing statistical inference/multiple-testing, baseline, final
+  holdout lifecycle, regime/stress and authenticated-source integrations.
+- Added candidate numeric recommendations for owner decision only. No
+  policy thresholds or profile are approved; `STRATEGY_VALIDATION_POLICY`
+  remains `None`. Phoenix/FTMO risk limits are unchanged.
+- Existing G.2 result retained (76 PASS); no tests or audits repeated.
+  Backup of the 24 pre-existing changed files verified 24/24 before
+  documentation edits at
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_POLICY_PROPOSAL_20261202_202438`.
+- No operational code/config, MT5, trading, promotion or release action.
+  RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - G.2 OOS POLICY CONTRACT IMPLEMENTATION - 2026-12-02
+
+- Recorded the owner's explicit partial approval in
+  `Docs/OOS_SCIENTIFIC_VALIDATION_POLICY_PROPOSAL_V1.md`: per-profile
+  versioning; 200/5/30 sample floors; PF tiers 1.10/1.25/1.50; block
+  bootstrap 95%; Holm 5%; cost/slippage stress 1.5x/2x; H1/H4/D1; ordinary
+  drawdown 8%; FTMO buffer 80%; and independent one-shot chronological
+  holdout. Remaining section 12 decisions were not auto-approved.
+- Implemented strict policy/profile contract, pending-decision tracking,
+  canonical deterministic fingerprint, profile resolution and tri-state
+  evaluation in `Core/scientific_validation_policy.py`. Existing
+  StrategyValidator and walk-forward integrity/metrics are reused.
+- Synthetic data is always `INSUFFICIENT`; evaluation never authorizes
+  promotion. No policy is connected to runtime:
+  `STRATEGY_VALIDATION_POLICY=None`.
+- Pre-change backup verified 25/25, including the OOS proposal:
+  `C:\PhoenixAI_SafeBackups\V105_G2_OOS_POLICY_IMPL_20261202_210859`.
+  Focused tests: 108 passed, exit 0; original streams and hashes are
+  registered in `PHOENIX_TEST_REGISTRY.md`.
+- No general regression, MT5, trading, commit, push or release.
+  RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - G.2 OOS STATISTICAL INFERENCE - 2026-12-02
+
+- Implemented paired moving-block bootstrap over explicit paired observations,
+  stratified within chronologically ordered windows; one-sided 95% percentile
+  lower confidence bound; centered one-sided p-value; Holm step-down at the
+  approved 5% alpha.
+- Added sample/policy/profile binding, strict sample validation and
+  fingerprints, explicit paired-mean statistic and observation unit,
+  per-window trade-floor checks, explicit run parameters and traceable
+  attempt/family records. The assessor reuses existing validator and
+  walk-forward calculations and checks their sample counts.
+- Undeliberated block length, replicate count, seed, baseline, metric/unit and
+  comparison-family scope have no operational defaults. No existing risk
+  limit changed.
+- Focused tests: 52 passed, exit 0. All ten invocations and their original
+  streams, actual exit codes, and before/after source hashes are archived in
+  `C:\PhoenixAI_SafeBackups\V105_OOS_STATISTICAL_INFERENCE_20261202_213507`.
+- Remaining: authenticated construction of paired economic observations,
+  authoritative historical source, durable append-only attempt/family and
+  one-shot holdout stores, and decisions still open in the OOS proposal.
+  `STRATEGY_VALIDATION_POLICY=None`; no promotion, general regression, commit,
+  push, MT5, trading or release. RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - G.4 DURABLE SCIENTIFIC VALIDATION LIFECYCLE - 2026-12-02
+
+- Recovered the existing Codex implementation and completed its focused lifecycle
+  validation. The SQLite archive immutably records a sealed Holm family before
+  attempts, terminal outcomes, interruption, one-shot holdout reservation and
+  consumption, report fingerprint and assessment receipt.
+- Holdout consumption commits before loading bytes or invoking caller code. Tests
+  cover replay after reopen, concurrent attempts/consumers, tampering, rollback,
+  and process death before and after a committed result. Synthetic fixtures remain
+  non-promotable; historical holdout custody is deliberately blocked.
+- Final lifecycle tests: 22 passed. One test-harness syntax failure was preserved,
+  fixed and rerun successfully. Raw streams and source hashes are in
+  `C:\PhoenixAI_SafeBackups\G4_CODEX_RECOVERY_20261202_230231\runs`.
+- G.4 offline software: PASS; real scientific validation: INCOMPLETE. Source
+  authority, economic sample integration, unresolved policy decisions, full
+  execution-risk treatment and external archive/checkpoint custody remain open.
+  `STRATEGY_VALIDATION_POLICY=None`; no MT5, promotion, trading, general
+  regression, commit, push or release. RELEASE AUTHORIZED: FALSE.
+
+## V10.5 - G.3 OOS ECONOMIC ROBUSTNESS - 2026-12-02
+
+- Added accounting-only OOS stress reporting over the validated original
+  ledger: baseline, costs 1.5x, slippage 2x and combined. The combined scenario
+  reprices original costs once; it does not compound the separately stressed
+  outputs. Reuses `EconomicModel`, Backtest, `StrategyValidator` and
+  walk-forward calculations.
+- Reconciles per-trade evidence and binds source report, profile, policy and
+  results with deterministic fingerprints. Recalculates net PnL, PF,
+  closed-trade drawdown and observed closed-trade Phoenix/FTMO risk measures.
+- Financing debits are multiplied by 1.5x; negative credits remain at base
+  and that unapproved treatment blocks acceptance. Accounting results do not
+  simulate execution, floating/intratrade risk or prospective per-trade
+  stop-risk. No breach in the available closed-trade view is not proof of
+  complete risk compliance.
+- Targeted tests: 151 passed, exit 0. All run streams/exit codes/source hashes,
+  including failed attempts, are preserved in the named economic-robustness
+  backup; see `PHOENIX_TEST_REGISTRY.md`.
+- `STRATEGY_VALIDATION_POLICY=None`; no risk limits changed. Source authority,
+  financing-credit decision, complete execution-risk treatment and other
+  policy decisions remain open. No promotion, general regression, commit,
+  push, MT5, trading or release. RELEASE AUTHORIZED: FALSE.
+
+
+## V10.5 B.4.1 - Scientific decisions - 2026-12-03
+
+Owner-approved research criteria:
+
+- Primary baseline: CASH / NO TRADE.
+- Optional secondary benchmark, preregistered.
+- Primary endpoint: daily net return versus baseline.
+- Final chronological holdout: last 20% of usable
+  history, with a minimum duration of 12 months.
+  Actual dates remain unresolved.
+- At least 80% of evaluation windows profitable.
+- Positive aggregate net result excluding the
+  best-performing window.
+- Stressed profit factor at least 1.00 and
+  non-negative stressed net result.
+- Win rate assessed against net payoff and costs,
+  without a universal fixed percentage.
+- Financing debits stressed by 1.5x.
+- Financing credits reduced to zero under stress.
+- Regime families: trend, range, high volatility,
+  low volatility. Exact causal definitions pending.
+- Bootstrap parameters determined using development
+  data and frozen before validation.
+- Historical evidence must be specific to the
+  broker, instrument, account and relevant period.
+- Source authentication and independent custody
+  are required; SHA-256 alone is not authentication.
+
+Previously approved thresholds remain unchanged.
+
+G.4 durable scientific lifecycle is implemented
+and has passed focused offline tests.
+
+Remaining: exact statistical parameters, holdout
+dates, causal regime definitions, historical source
+authority, independent custody, authenticated
+economic samples, complete execution and intratrade
+risk simulation, and final policy attestation.
+
+These decisions are approved for implementation.
+They do not constitute final policy activation.
+
+Documentation-only checkpoint. No tests repeated.
+STRATEGY_VALIDATION_POLICY=None.
+No promotion, MT5, trading, commit or push.
+RELEASE AUTHORIZED: FALSE.
+
+## V10.5 B.4.2 - Financing stress integration - 2026-12-03
+
+Status: OFFLINE TARGETED VALIDATION PASS.
+
+- Financing debits and credits are recorded separately.
+- Individual financing postings retain monetary amounts.
+- Ledger totals are reconciled against individual postings.
+- Duplicate financing evidence and inconsistent totals are rejected.
+- Baseline and slippage-only scenarios preserve financing.
+- Cost stress and combined stress multiply debits by 1.5
+  and eliminate financing credits.
+- Economic stress protocol: PHX_OOS_ACCOUNTING_COST_STRESS_V2.
+- Scientific policy version: 0.3.0.
+- Previous policy version: 0.2.0.
+- Targeted integrated tests: 233 passed in 33.88s.
+- Exit code: 0.
+- Source hashes, Git status and HEAD unchanged during tests.
+- Test evidence: C:\PhoenixAI_SafeBackups\V105_B42G1_VALIDATION_20261203_094306_709295
+- Earlier conflicting financing-credit treatment is superseded
+  by the approved treatment recorded in B.4.1.
+- External source authenticity and independent FX verification
+  remain unvalidated.
+- Remaining scientific policy decisions and historical validation
+  remain open.
+- No full regression performed at this checkpoint.
+- STRATEGY_VALIDATION_POLICY remains None.
+- DEMO execution and LIVE remain disabled.
+- Release authorized: FALSE.
+
+
+## V10.5 B43C5 - Net economic scientific validation
+
+Date: 2026-12-03
+Technical status: PASS
+Targeted integrated validation: 234 passed in 30.60s.
+Workspace integrity: 36/36 verified.
+Reviewed source hashes: 2/2 verified.
+
+Completed:
+- Net winning and losing trade amounts.
+- Average net win and average net loss.
+- Net payoff ratio.
+- Net expectancy per trade.
+- Economic breakeven win rate for nonzero trades.
+- Walk-forward economic aggregation and reconciliation.
+- Winning, losing, mixed, breakeven and no-trade coverage.
+- Scientific economic viability gate.
+- Profit Factor gate precedence preserved.
+- Combined stress net_pnl producer-consumer alignment.
+- Rejection of inconsistent or tampered economic metrics.
+
+Safety:
+- Synthetic evidence is not authenticated historical evidence.
+- Scientific policy remains inactive.
+- Promotion and execution remain unauthorized.
+- No MT5 connection or order execution performed.
+- Release authorized: FALSE.
+
+Known limitations:
+- Undefined Profit Factor synthetic fixture consistency.
+- No-trade status contract remains provisional.
+- Full regression has not been executed.
+- Authenticated historical evidence remains pending.
+- Full execution and intratrade stress risk remain pending.
+
+Checkpoint:
+C:/PhoenixAI_SafeBackups/V105_B43C5_FINAL_20261203_180012_108143
+
+Evidence:
+C:/PhoenixAI_SafeBackups/V105_B43C5B34_20261203_175807_264307/PYTEST_REPORT.txt
+
+Regression resolution:
+B43C5B2: 223 passed, 10 failed.
+B43C5B34: 234 passed, 0 failed.
+B43C5B36: technical checkpoint consolidated.
+Previous manifests and evidence preserved.

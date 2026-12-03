@@ -47,6 +47,8 @@ def add_validation_context(result):
                     "commission_cost": 0.0,
                     "slippage_cost": 0.0,
                     "financing_cost": 0.0,
+                    "financing_debits": 0,
+                    "financing_credits": 0,
                     "net_pnl": per_trade_net,
                     "provenance": {
                         "spread_entry": evidence("spread-entry"),
@@ -55,7 +57,8 @@ def add_validation_context(result):
                         "commission_1": evidence("commission-exit"),
                         "slippage_entry": evidence("slippage-entry"),
                         "slippage_exit": evidence("slippage-exit"),
-                        "financing_0": evidence("financing-posting"),
+                        "financing_components": {"debits": "0", "credits": "0"},
+                        "financing_0": {**evidence("financing-posting"), "account_amount": "0"},
                     },
                 }
                 for _ in range(trade_count)

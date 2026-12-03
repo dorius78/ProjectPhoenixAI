@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -187,8 +187,10 @@ def run_out_of_sample(
     account_currency,
     sizing_provider,
     economic_inputs_provider,
+    daily_risk_context=None,
 ):
     from Core.backtest_engine import BacktestEngine
+    from Core.isolated_research_analysis import IsolatedResearchAnalysis
     from Core.strategy_validator import StrategyValidator
 
     if not verify_frozen_strategy(strategy):
@@ -207,6 +209,13 @@ def run_out_of_sample(
     if not callable(getattr(analysis, "analyze", None)):
         raise ValueError("INVALID_ANALYSIS_ENGINE")
 
+    parameter_application_verified = (
+        isinstance(analysis, IsolatedResearchAnalysis)
+        and analysis.parameters == parameters
+        and analysis.process is not None
+        and analysis.process.is_alive()
+    )
+
     engine = BacktestEngine()
 
     result = engine.run_quantitative_backtest(
@@ -217,7 +226,23 @@ def run_out_of_sample(
         account_currency=account_currency,
         sizing_provider=sizing_provider,
         economic_inputs_provider=economic_inputs_provider,
+        daily_risk_context=daily_risk_context,
     )
+
+    parameter_application_verified = (
+        parameter_application_verified
+        and analysis.parameters == parameters
+        and analysis.process is not None
+        and analysis.process.is_alive()
+    )
+    if (
+        result.get("quantitative_status") == "COMPLETED"
+        and (
+            engine.daily_risk_start_context is None
+            or engine.daily_risk_context is None
+        )
+    ):
+        raise ValueError("DAILY_RISK_CONTEXT_UNAVAILABLE")
 
     window = strategy.window
 
@@ -249,7 +274,11 @@ def run_out_of_sample(
         "warmup_bars": partitions["warmup_bars"],
         "integrity_valid": integrity["valid"],
         "result": result,
-        "parameter_application_verified": False,
+        "parameter_application_verified": parameter_application_verified,
+        "daily_risk_start_context": engine.daily_risk_start_context,
+        "daily_risk_context": engine.daily_risk_context,
+        "historical_evidence_gate": result["historical_evidence_gate"],
+        "operational_gate": result["operational_gate"],
         "execution_authorized": False,
         "promotion_authorized": False,
     }
@@ -359,6 +388,7 @@ def run_walk_forward(
 
     reports = []
     capital = initial_capital
+    daily_risk_context = None
     status = "COMPLETED"
     reason = "ALL_WINDOWS_COMPLETED"
 
@@ -380,12 +410,14 @@ def run_walk_forward(
             account_currency=account_currency,
             sizing_provider=sizing_provider,
             economic_inputs_provider=economic_inputs_provider,
+            daily_risk_context=daily_risk_context,
         )
 
         report["cycle"] = number
         report["initial_capital"] = capital
 
         reports.append(report)
+        daily_risk_context = report["daily_risk_context"]
 
         result = report["result"]
 
@@ -423,10 +455,94 @@ def run_walk_forward(
         "planned_windows": len(windows),
         "processed_windows": len(reports),
         "windows": reports,
-        "parameter_application_verified": False,
+        "parameter_application_verified": bool(reports) and all(
+            item.get("parameter_application_verified") is True
+            for item in reports
+        ),
+        "daily_risk_context": daily_risk_context,
+        "historical_evidence_gate": {
+            "status": "BLOCKED",
+            "reason": "AUTHENTICATED_HISTORICAL_SOURCE_NOT_CONFIGURED",
+            "execution_authorized": False,
+            "promotion_authorized": False,
+        },
+        "operational_gate": "BLOCKED",
         "execution_authorized": False,
         "promotion_authorized": False,
     }
+
+
+def _reconcile_walk_forward_equity(windows, initial_capital):
+    from decimal import Decimal
+
+    peak = initial_capital
+    drawdown = Decimal("0")
+    observations = 0
+    previous_time = None
+    intratrade_drawdown_status = "NOT_APPLICABLE"
+
+    try:
+        for window in windows:
+            result = window["result"]
+            mark_report = result["mark_to_market"]
+            curve = mark_report["equity_curve"]
+            if (
+                mark_report["status"] != "VALIDATED"
+                or not isinstance(curve, list)
+                or not curve
+                or curve[0]["equity"] != window["initial_capital"]
+                or curve[-1]["equity"] != result["monetary_balance"]
+            ):
+                return None
+
+            for index, row in enumerate(curve):
+                mark_time = datetime.fromisoformat(row["timestamp"])
+                equity = row["equity"]
+                if (
+                    mark_time.utcoffset() is None
+                    or not isinstance(equity, Decimal)
+                    or not equity.is_finite()
+                    or equity <= 0
+                    or (
+                        index == 0
+                        and previous_time is not None
+                        and mark_time <= previous_time
+                    )
+                    or (
+                        index > 0
+                        and previous_time is not None
+                        and mark_time < previous_time
+                    )
+                ):
+                    return None
+                peak = max(peak, equity)
+                drawdown = max(drawdown, peak - equity)
+                observations += 1
+                previous_time = mark_time
+
+            if (
+                mark_report["intratrade_drawdown"]["status"]
+                == "NOT_VALIDATED"
+            ):
+                intratrade_drawdown_status = "NOT_VALIDATED"
+
+        if observations == 0:
+            return None
+
+        return {
+            "status": "VALIDATED",
+            "peak_equity": peak,
+            "max_observed_drawdown": drawdown,
+            "observations": observations,
+            "drawdown_basis": (
+                "observed_bar_close_and_utc_day_open_across_windows"
+            ),
+            "intratrade_drawdown_status": intratrade_drawdown_status,
+            "execution_authorized": False,
+            "promotion_authorized": False,
+        }
+    except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 
@@ -447,6 +563,17 @@ def aggregate_walk_forward(report):
         if report["execution_authorized"] is not False:
             return None
 
+        if report["operational_gate"] != "BLOCKED":
+            return None
+
+        if report["historical_evidence_gate"] != {
+            "status": "BLOCKED",
+            "reason": "AUTHENTICATED_HISTORICAL_SOURCE_NOT_CONFIGURED",
+            "execution_authorized": False,
+            "promotion_authorized": False,
+        }:
+            return None
+
         windows = report["windows"]
         planned = report["planned_windows"]
         processed = report["processed_windows"]
@@ -458,6 +585,18 @@ def aggregate_walk_forward(report):
             return None
 
         if not (planned == processed == len(windows) >= 2):
+            return None
+
+        if report.get("daily_risk_context") != windows[-1].get(
+            "daily_risk_context"
+        ):
+            return None
+
+        application_verified = all(
+            window.get("parameter_application_verified") is True
+            for window in windows
+        )
+        if report.get("parameter_application_verified") is not application_verified:
             return None
 
         initial = report["initial_capital"]
@@ -479,6 +618,22 @@ def aggregate_walk_forward(report):
         previous_end = None
 
         validator = StrategyValidator()
+
+        def valid_daily_context(context):
+            if (
+                not isinstance(context, dict)
+                or set(context) != {"utc_day", "day_start_balance"}
+                or type(context["utc_day"]) is not str
+                or not isinstance(context["day_start_balance"], Decimal)
+                or not context["day_start_balance"].is_finite()
+                or context["day_start_balance"] <= 0
+            ):
+                return False
+            try:
+                context_day = date.fromisoformat(context["utc_day"])
+            except ValueError:
+                return False
+            return context_day.isoformat() == context["utc_day"]
 
         with localcontext() as ctx:
             ctx.prec = 64
@@ -520,6 +675,43 @@ def aggregate_walk_forward(report):
                     return None
 
                 if not cutoff < start <= end:
+                    return None
+
+                daily_start = window["daily_risk_start_context"]
+                daily_end = window["daily_risk_context"]
+                if (
+                    not valid_daily_context(daily_start)
+                    or not valid_daily_context(daily_end)
+                ):
+                    return None
+
+                start_day = start.astimezone(timezone.utc).date().isoformat()
+                end_day = end.astimezone(timezone.utc).date().isoformat()
+                if (
+                    daily_start["utc_day"] != start_day
+                    or daily_end["utc_day"] != end_day
+                ):
+                    return None
+
+                if number == 1:
+                    expected_day_start = initial
+                else:
+                    previous_daily_end = windows[number - 2][
+                        "daily_risk_context"
+                    ]
+                    expected_day_start = (
+                        previous_daily_end["day_start_balance"]
+                        if previous_daily_end["utc_day"] == start_day
+                        else balance
+                    )
+                if daily_start["day_start_balance"] != expected_day_start:
+                    return None
+
+                if (
+                    start_day == end_day
+                    and daily_end["day_start_balance"]
+                    != daily_start["day_start_balance"]
+                ):
                     return None
 
                 if previous_end is not None and previous_end >= start:
@@ -579,6 +771,12 @@ def aggregate_walk_forward(report):
             if net != profits - losses:
                 return None
 
+        observed_equity = _reconcile_walk_forward_equity(
+            windows, initial
+        )
+        if observed_equity is None:
+            return None
+
         total = wins + defeats + breakeven
 
         if total == 0:
@@ -600,11 +798,33 @@ def aggregate_walk_forward(report):
                 "losses": defeats,
                 "breakeven": breakeven,
                 "win_rate": Decimal(wins) * 100 / total,
+                "average_net_win": (
+                    profits / wins if wins else None
+                ),
+                "average_net_loss": (
+                    losses / defeats if defeats else None
+                ),
+                "net_payoff_ratio": (
+                    (profits / wins) / (losses / defeats)
+                    if wins and defeats else None
+                ),
+                "net_expectancy_per_trade": net / total,
+                "breakeven_win_rate_nonzero_percent": (
+                    (losses / defeats) * 100
+                    / ((profits / wins) + (losses / defeats))
+                    if wins and defeats else None
+                ),
                 "profit_factor": profits / losses if losses else None,
                 "roi": net * 100 / initial,
-                "max_drawdown": drawdown,
+                "max_drawdown": observed_equity["max_observed_drawdown"],
                 "max_drawdown_unit": "account_currency",
-                "drawdown_basis": "closed_trade_balance",
+                "drawdown_basis": observed_equity["drawdown_basis"],
+                "closed_trade_drawdown": drawdown,
+                "mark_to_market": observed_equity,
+                "historical_evidence_gate": (
+                    report["historical_evidence_gate"]
+                ),
+                "operational_gate": "BLOCKED",
                 "validated_windows": len(windows),
                 "execution_authorized": False,
                 "promotion_authorized": False,
@@ -637,7 +857,11 @@ def assess_walk_forward_robustness(report):
 
                 initial = Decimal(str(metrics["initial_capital"]))
                 net = Decimal(str(metrics["net_profit"]))
-                drawdown = Decimal(str(metrics["max_drawdown"]))
+                drawdown = Decimal(str(
+                    window["result"]["mark_to_market"][
+                        "max_observed_drawdown"
+                    ]
+                ))
 
                 profits.append(net)
                 returns.append(net * 100 / initial)
@@ -693,3 +917,14 @@ def assess_walk_forward_robustness(report):
 
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         return None
+
+
+def assess_registered_scientific_result(archive, experiment, policy, report, *, source_authority_verifier=None):
+    """Scientific delivery boundary: require a durable family and consumed holdout."""
+    from Database.scientific_lifecycle import ScientificLifecycle
+
+    if type(archive) is not ScientificLifecycle:
+        raise ValueError("DURABLE_SCIENTIFIC_ARCHIVE_REQUIRED")
+    return archive.assess(
+        experiment, policy, report, source_authority_verifier=source_authority_verifier
+    )

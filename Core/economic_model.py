@@ -156,6 +156,9 @@ class EconomicEvaluation:
     assumptions: tuple[str, ...] = ASSUMPTIONS
     formulas: tuple[str, ...] = FORMULAS
 
+    financing_debits_account_currency: Decimal | None = None
+    financing_credits_account_currency: Decimal | None = None
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-friendly representation without float coercion."""
         return {
@@ -185,6 +188,12 @@ class EconomicEvaluation:
             ),
             "net_pnl_account_currency": _decimal_string(
                 self.net_pnl_account_currency
+            ),
+            "financing_debits_account_currency": _decimal_string(
+                self.financing_debits_account_currency
+            ),
+            "financing_credits_account_currency": _decimal_string(
+                self.financing_credits_account_currency
             ),
             "gross_pnl_verified": self.gross_pnl_verified,
             "costs_verified": self.costs_verified,
@@ -248,6 +257,135 @@ def _evidence_payload(evidence: Any) -> dict[str, Any] | None:
 
 class EconomicModelV1:
     """Pure evaluator for one closed trade; it has no broker/portfolio access."""
+
+    @staticmethod
+    def financing_components(row):
+        """Read the explicit account-currency totals and their ledger evidence."""
+        from decimal import Inexact, localcontext
+
+        def amount(value):
+            if isinstance(value, bool) or not isinstance(value, (str, Decimal, float, int)):
+                raise ValueError("invalid financing amount")
+            result = Decimal(str(value))
+            if not result.is_finite():
+                raise ValueError("nonfinite financing amount")
+            return result
+
+        try:
+            debits = amount(row["financing_debits"])
+            credits = amount(row["financing_credits"])
+            provenance = row["provenance"]
+            components = provenance["financing_components"]
+            with localcontext() as ctx:
+                ctx.prec = 64
+                ctx.traps[Inexact] = True
+                if (min(debits, credits) < 0 or debits - credits != amount(row["financing_cost"])
+                        or debits != amount(components["debits"]) or credits != amount(components["credits"])):
+                    raise ValueError("financing components do not reconcile")
+            postings = [v for k, v in provenance.items() if isinstance(k, str) and re.fullmatch(r"financing_[0-9]+", k)]
+            if len(postings) < (2 if debits and credits else 1) or any(
+                not isinstance(e, dict) or e.get("verified") is not True
+                or any(not isinstance(e.get(k), str) or not e[k].strip() for k in ("source", "reference"))
+                for e in postings
+            ):
+                raise ValueError("missing verified financing postings")
+
+            refs = set()
+            posting_amounts = []
+
+            for posting in postings:
+                ref = (posting["source"], posting["reference"])
+                if ref in refs:
+                    raise ValueError("duplicate financing evidence")
+                refs.add(ref)
+
+                converted = amount(posting["account_amount"])
+                posting_amounts.append(converted)
+
+            with localcontext() as ctx:
+                ctx.prec = 64
+                ctx.traps[Inexact] = True
+
+                posting_debits = sum(
+                    (v for v in posting_amounts if v > 0),
+                    Decimal(0),
+                )
+                posting_credits = sum(
+                    (-v for v in posting_amounts if v < 0),
+                    Decimal(0),
+                )
+
+                if posting_debits != debits or posting_credits != credits:
+                    raise ValueError(
+                        "financing postings do not reconcile"
+                    )
+
+        except (ArithmeticError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError("invalid financing evidence") from exc
+        return debits, credits
+
+    @staticmethod
+    def reprice_accounting_costs(
+        *,
+        gross_pnl: Decimal,
+        spread_cost: Decimal,
+        commission_cost: Decimal,
+        slippage_cost: Decimal,
+        financing_debits: Decimal,
+        financing_credits: Decimal,
+        cost_multiplier: Decimal,
+        slippage_multiplier: Decimal,
+    ) -> dict[str, Decimal]:
+        """Reprice a validated ledger row without simulating a new execution.
+
+        Financing debits receive the non-slippage cost multiplier; financing
+        credits are excluded under cost stress and preserved otherwise.
+        """
+        from decimal import Inexact, localcontext
+
+        values = (
+            gross_pnl,
+            spread_cost,
+            commission_cost,
+            slippage_cost,
+            financing_debits,
+            financing_credits,
+            cost_multiplier,
+            slippage_multiplier,
+        )
+        if any(not isinstance(value, Decimal) or not value.is_finite() for value in values):
+            raise ValueError("accounting stress inputs must be finite Decimals")
+        if min(spread_cost, commission_cost, slippage_cost, financing_debits, financing_credits) < 0:
+            raise ValueError("transaction costs cannot be negative")
+        if cost_multiplier < 1 or slippage_multiplier < 1:
+            raise ValueError("stress multipliers cannot reduce observed costs")
+
+        with localcontext() as context:
+            context.prec = 64
+            context.traps[Inexact] = True
+            stressed_spread = spread_cost * cost_multiplier
+            stressed_commission = commission_cost * cost_multiplier
+            stressed_slippage = slippage_cost * slippage_multiplier
+            stressed_debits = financing_debits * cost_multiplier
+            stressed_credits = Decimal(0) if cost_multiplier > 1 else financing_credits
+            stressed_financing = stressed_debits - stressed_credits
+            net = (
+                gross_pnl
+                - stressed_spread
+                - stressed_commission
+                - stressed_slippage
+                - stressed_financing
+            )
+        return {
+            "gross_pnl": gross_pnl,
+            "spread_cost": stressed_spread,
+            "commission_cost": stressed_commission,
+            "slippage_cost": stressed_slippage,
+            "financing_cost": stressed_financing,
+            "financing_debits": stressed_debits,
+            "financing_credits": stressed_credits,
+            "net_pnl": net,
+        }
 
     def estimate_stop_loss_per_lot(
         self, *, symbol, side, entry, stop_loss,
@@ -562,6 +700,16 @@ class EconomicModelV1:
                 - financing_cost
             )
 
+        components = provenance.get("financing_components", {})
+        financing_debits = None
+        financing_credits = None
+        if financing_cost is not None and components:
+            financing_debits = Decimal(components["debits"])
+            financing_credits = Decimal(components["credits"])
+            if financing_debits - financing_credits != financing_cost:
+                financing_debits = None
+                financing_credits = None
+
         validation_status = "VALIDATED" if net is not None else "NOT_VALIDATED"
         return EconomicEvaluation(
             model_version=MODEL_VERSION,
@@ -576,6 +724,8 @@ class EconomicModelV1:
             commission_cost_account_currency=commission_cost,
             slippage_cost_account_currency=slippage_cost,
             financing_cost_account_currency=financing_cost,
+            financing_debits_account_currency=financing_debits,
+            financing_credits_account_currency=financing_credits,
             net_pnl_account_currency=net,
             gross_pnl_verified=gross_verified,
             costs_verified=costs_verified,
@@ -822,6 +972,27 @@ class EconomicModelV1:
             )
             if converted is None:
                 return None
+            if label == "financing":
+                provenance[f"financing_{index}"].update({
+                    "native_amount": format(amount, "f"),
+                    "native_currency": currency,
+                    "account_currency": account_currency,
+                    "account_amount": format(converted, "f"),
+                    "observed_at": observed_at.isoformat(),
+                })
             converted_values.append(converted)
+        if label == "financing":
+            debits = sum(
+                (v for v in converted_values if v > 0),
+                Decimal(0),
+            )
+            credits = sum(
+                (-v for v in converted_values if v < 0),
+                Decimal(0),
+            )
+            provenance["financing_components"] = {
+                "debits": format(debits, "f"),
+                "credits": format(credits, "f"),
+            }
         result = sum(converted_values, Decimal(0))
         return result if result.is_finite() else None

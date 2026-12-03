@@ -35,6 +35,8 @@ class BacktestEngine:
         # Economic evaluations are keyed separately from the legacy trade
         # records: trade['pnl'] and the persisted schema remain untouched.
         self.economic_evaluations = {}
+        self.daily_risk_start_context = None
+        self.daily_risk_context = None
 
     # =====================================
     # AGGIUNGI TRADE
@@ -112,6 +114,12 @@ class BacktestEngine:
                 # Financing is signed: positive is a debit, negative a credit.
                 "financing_cost": self._decimal_text(
                     result.financing_cost_account_currency
+                ),
+                "financing_debits": self._decimal_text(
+                    result.financing_debits_account_currency
+                ),
+                "financing_credits": self._decimal_text(
+                    result.financing_credits_account_currency
                 ),
                 "net_pnl": self._decimal_text(
                     result.net_pnl_account_currency
@@ -242,14 +250,16 @@ class BacktestEngine:
         self, *, data, symbol, analysis,
         initial_capital, account_currency,
         sizing_provider, economic_inputs_provider,
+        daily_risk_context=None,
     ):
         """Isolated historical simulation with explicit monetary inputs."""
         from math import isfinite
-        from datetime import timezone
+        from datetime import date, timezone
         from Core.position_controller import PositionController
         from Core.backtest_economic_adapter import (
             BacktestEconomicAdapter, BacktestEconomicInputs,
         )
+        from Core.economic_model import EconomicModelV1, EconomicTrade
 
         if (
             not isinstance(initial_capital, Decimal)
@@ -275,13 +285,158 @@ class BacktestEngine:
         if balance is None:
             raise ValueError("INVALID_MONETARY_ACCOUNT")
 
+        opening_terms = None
+        equity_curve = []
+        equity_peak = balance
+        max_observed_drawdown = Decimal("0")
+        mark_to_market_valid = True
+        mark_to_market_failure = None
+        intratrade_observations = 0
+
+        def append_equity_mark(at, realized_balance, unrealized_pnl, kind):
+            nonlocal equity_peak, max_observed_drawdown
+
+            if (
+                not isinstance(realized_balance, Decimal)
+                or not isinstance(unrealized_pnl, Decimal)
+                or not realized_balance.is_finite()
+                or not unrealized_pnl.is_finite()
+            ):
+                return False
+
+            equity = realized_balance + unrealized_pnl
+            if not equity.is_finite() or equity <= 0:
+                return False
+
+            equity_peak = max(equity_peak, equity)
+            max_observed_drawdown = max(
+                max_observed_drawdown,
+                equity_peak - equity,
+            )
+            equity_curve.append({
+                "sequence": len(equity_curve),
+                "timestamp": at.astimezone(timezone.utc).isoformat(),
+                "observation": kind,
+                "closed_trade_count": len(self.history),
+                "realized_balance": realized_balance,
+                "unrealized_net_pnl": unrealized_pnl,
+                "equity": equity,
+            })
+            return True
+
+        def evaluate_open_position(position, mark_price, at):
+            nonlocal mark_to_market_failure
+
+            if opening_terms is None:
+                mark_to_market_failure = "OPENING_TERMS_UNAVAILABLE"
+                return None
+
+            try:
+                marked_trade = dict(position)
+                marked_trade["exit"] = mark_price
+                marked_trade["close_time"] = at
+                marked_trade["size_unit"] = "lots"
+                inputs = economic_inputs_provider(dict(marked_trade))
+
+                if (
+                    not isinstance(inputs, BacktestEconomicInputs)
+                    or inputs.quantity_unit != "lots"
+                    or inputs.price_basis != "MID"
+                    or inputs.instrument != opening_terms
+                ):
+                    mark_to_market_failure = (
+                        "MARK_ECONOMIC_CONTRACT_INVALID"
+                    )
+                    return None
+
+                evaluation = EconomicModelV1().evaluate(
+                    EconomicTrade(
+                        symbol=marked_trade.get("symbol", ""),
+                        side=marked_trade.get("side", ""),
+                        entry_price=marked_trade.get("entry"),
+                        exit_price=mark_price,
+                        quantity=marked_trade.get("size"),
+                        quantity_unit=inputs.quantity_unit,
+                        opened_at=marked_trade.get("open_time"),
+                        closed_at=at,
+                        price_basis=inputs.price_basis,
+                    ),
+                    instrument=inputs.instrument,
+                    costs=inputs.costs,
+                    conversions=inputs.conversions,
+                )
+                pnl = evaluation.net_pnl_account_currency
+                if (
+                    evaluation.validation_status != "VALIDATED"
+                    or evaluation.net_pnl_verified is not True
+                    or evaluation.account_currency != account_currency
+                    or not isinstance(pnl, Decimal)
+                    or not pnl.is_finite()
+                ):
+                    mark_to_market_failure = (
+                        "MARK_ECONOMIC_EVALUATION_NOT_VALIDATED"
+                    )
+                    return None
+                return pnl
+            except Exception as error:
+                mark_to_market_failure = (
+                    "MARK_ECONOMIC_PROVIDER_FAILED:"
+                    + type(error).__name__
+                )
+                return None
+
+        def find_gap_exit(position, open_price):
+            if position["side"] == "BUY":
+                if open_price < position["stop_loss"]:
+                    return open_price, "STOP LOSS GAP"
+                if open_price > position["take_profit"]:
+                    return position["take_profit"], "TAKE PROFIT GAP"
+            else:
+                if open_price > position["stop_loss"]:
+                    return open_price, "STOP LOSS GAP"
+                if open_price < position["take_profit"]:
+                    return position["take_profit"], "TAKE PROFIT GAP"
+            return None, None
+
+        if not append_equity_mark(
+            data.index[100], balance, Decimal("0"), "BACKTEST_START"
+        ):
+            raise ValueError("INITIAL_EQUITY_MARK_INVALID")
+
+        prior_day = None
+        prior_day_start = None
+        if daily_risk_context is not None:
+            if (
+                not isinstance(daily_risk_context, dict)
+                or set(daily_risk_context)
+                != {"utc_day", "day_start_balance"}
+                or type(daily_risk_context["utc_day"]) is not str
+                or not isinstance(
+                    daily_risk_context["day_start_balance"], Decimal
+                )
+                or not daily_risk_context["day_start_balance"].is_finite()
+                or daily_risk_context["day_start_balance"] <= 0
+            ):
+                raise ValueError("INVALID_DAILY_RISK_CONTEXT")
+            try:
+                prior_day = date.fromisoformat(
+                    daily_risk_context["utc_day"]
+                )
+            except ValueError as error:
+                raise ValueError("INVALID_DAILY_RISK_CONTEXT") from error
+            if prior_day.isoformat() != daily_risk_context["utc_day"]:
+                raise ValueError("INVALID_DAILY_RISK_CONTEXT")
+            prior_day_start = daily_risk_context["day_start_balance"]
+            first_day = data.index[100].astimezone(timezone.utc).date()
+            if prior_day > first_day:
+                raise ValueError("INVALID_DAILY_RISK_CONTEXT")
+
         self.initial_capital = float(initial_capital)
         if not isfinite(self.initial_capital) or self.initial_capital <= 0:
             raise ValueError("INVALID_REPORT_CAPITAL")
 
         day = None
         day_start = balance
-        opening_terms = None
         processed = 0
         status = "COMPLETED"
         reason = None
@@ -291,33 +446,140 @@ class BacktestEngine:
             candle = window.iloc[-1]
             at = window.index[-1]
             current_day = at.astimezone(timezone.utc).date()
+            open_present = "Open" in data.columns
 
-            price = float(candle["Close"])
-            high = float(candle["High"])
-            low = float(candle["Low"])
+            try:
+                price = float(candle["Close"])
+                high = float(candle["High"])
+                low = float(candle["Low"])
+                open_price = (
+                    float(candle["Open"]) if open_present else None
+                )
+            except (ArithmeticError, TypeError, ValueError):
+                price = high = low = open_price = None
 
             if not (
                 all(isfinite(x) and x > 0 for x in (price, high, low))
                 and low <= price <= high
+                and (
+                    (open_price is None and not open_present)
+                    or (
+                        open_price is not None
+                        and isfinite(open_price)
+                        and open_price > 0
+                        and low <= open_price <= high
+                    )
+                )
             ):
                 status = "NOT_VALIDATED"
                 reason = "INVALID_HISTORICAL_PRICE"
+                mark_to_market_valid = False
+                mark_to_market_failure = "INVALID_HISTORICAL_PRICE"
                 break
 
             processed += 1
 
             if current_day != day:
-                if day is not None and controller.has_position():
+                continuing_day = day is None and prior_day == current_day
+                if continuing_day:
+                    day_start = prior_day_start
+                elif day is not None and controller.has_position():
+                    if "Open" not in data.columns:
+                        status = "NOT_VALIDATED"
+                        reason = "OVERNIGHT_EQUITY_UNAVAILABLE"
+                        mark_to_market_failure = (
+                            "OVERNIGHT_OPEN_PRICE_UNAVAILABLE"
+                        )
+                        mark_to_market_valid = False
+                        break
+                    open_position = controller.get_position()
+                    gap_fill, _ = find_gap_exit(
+                        open_position, open_price
+                    )
+                    mark_price = (
+                        open_price if gap_fill is None else gap_fill
+                    )
+                    open_pnl = evaluate_open_position(
+                        open_position,
+                        Decimal(str(mark_price)),
+                        at,
+                    )
+                    if open_pnl is None:
+                        status = "NOT_VALIDATED"
+                        reason = "OVERNIGHT_EQUITY_UNAVAILABLE"
+                        if mark_to_market_failure is None:
+                            mark_to_market_failure = (
+                                "OVERNIGHT_MARK_EVIDENCE_UNAVAILABLE"
+                            )
+                        mark_to_market_valid = False
+                        break
+                    day_start = balance + open_pnl
+                    if not append_equity_mark(
+                        at, balance, open_pnl, "UTC_DAY_OPEN"
+                    ):
+                        status = "NOT_VALIDATED"
+                        reason = "OVERNIGHT_EQUITY_UNAVAILABLE"
+                        mark_to_market_failure = "INVALID_OVERNIGHT_EQUITY"
+                        mark_to_market_valid = False
+                        break
+                else:
+                    day_start = balance
+                if not controller.has_position() and not append_equity_mark(
+                    at, balance, Decimal("0"),
+                    "WINDOW_START" if day is None else "UTC_DAY_OPEN",
+                ):
                     status = "NOT_VALIDATED"
-                    reason = "OVERNIGHT_EQUITY_UNAVAILABLE"
+                    reason = "EQUITY_MARK_INVALID"
+                    mark_to_market_failure = "INVALID_EQUITY_MARK"
+                    mark_to_market_valid = False
                     break
                 day = current_day
-                day_start = balance
+                if self.daily_risk_start_context is None:
+                    self.daily_risk_start_context = {
+                        "utc_day": day.isoformat(),
+                        "day_start_balance": day_start,
+                    }
 
             if controller.has_position():
-                closed = controller.update(
-                    price, at, high=high, low=low
+                if open_price is None:
+                    status = "NOT_VALIDATED"
+                    reason = "GAP_EXECUTION_UNAVAILABLE"
+                    mark_to_market_failure = "HISTORICAL_OPEN_UNAVAILABLE"
+                    mark_to_market_valid = False
+                    break
+
+                intratrade_observations += 1
+                position = controller.get_position()
+                gap_exit_price, gap_exit_reason = find_gap_exit(
+                    position, open_price
                 )
+
+                if gap_exit_price is not None:
+                    closed = controller.close_position(
+                        gap_exit_reason,
+                        at,
+                        exit_price=gap_exit_price,
+                    )
+                else:
+                    if position["side"] == "BUY":
+                        stop_hit = low <= position["stop_loss"]
+                        target_hit = high >= position["take_profit"]
+                    else:
+                        stop_hit = high >= position["stop_loss"]
+                        target_hit = low <= position["take_profit"]
+
+                    if stop_hit and target_hit:
+                        status = "NOT_VALIDATED"
+                        reason = "INTRABAR_EXIT_ORDER_AMBIGUOUS"
+                        mark_to_market_failure = (
+                            "INTRABAR_EXIT_ORDER_AMBIGUOUS"
+                        )
+                        mark_to_market_valid = False
+                        break
+
+                    closed = controller.update(
+                        price, at, high=high, low=low
+                    )
 
                 if closed is not None and closed["status"] == "CLOSED":
                     trade = dict(closed)
@@ -358,9 +620,43 @@ class BacktestEngine:
                     if balance is None:
                         status = "NOT_VALIDATED"
                         reason = "MONETARY_CLOSE_NOT_VALIDATED"
+                        mark_to_market_failure = (
+                            "MONETARY_CLOSE_NOT_VALIDATED"
+                        )
+                        mark_to_market_valid = False
                         break
 
+                    if not append_equity_mark(
+                        at, balance, Decimal("0"), "TRADE_CLOSE"
+                    ):
+                        status = "NOT_VALIDATED"
+                        reason = "EQUITY_MARK_INVALID"
+                        mark_to_market_failure = "INVALID_EQUITY_MARK"
+                        mark_to_market_valid = False
+                        break
                     opening_terms = None
+
+                else:
+                    unrealized_pnl = evaluate_open_position(
+                        controller.get_position(), price, at
+                    )
+                    if unrealized_pnl is None:
+                        status = "NOT_VALIDATED"
+                        reason = "MARK_TO_MARKET_EVIDENCE_UNAVAILABLE"
+                        if mark_to_market_failure is None:
+                            mark_to_market_failure = (
+                                "MARK_ECONOMIC_EVIDENCE_UNAVAILABLE"
+                            )
+                        mark_to_market_valid = False
+                        break
+                    if not append_equity_mark(
+                        at, balance, unrealized_pnl, "BAR_CLOSE"
+                    ):
+                        status = "NOT_VALIDATED"
+                        reason = "EQUITY_MARK_INVALID"
+                        mark_to_market_failure = "INVALID_EQUITY_MARK"
+                        mark_to_market_valid = False
+                        break
 
                 # Never reopen on the same candle as a close.
                 continue
@@ -372,6 +668,14 @@ class BacktestEngine:
             trade = result.get("trade")
 
             if trade is None or not result.get("signal", {}).get("valid"):
+                if not append_equity_mark(
+                    at, balance, Decimal("0"), "BAR_CLOSE"
+                ):
+                    status = "NOT_VALIDATED"
+                    reason = "EQUITY_MARK_INVALID"
+                    mark_to_market_failure = "INVALID_EQUITY_MARK"
+                    mark_to_market_valid = False
+                    break
                 continue
 
             try:
@@ -452,9 +756,33 @@ class BacktestEngine:
                 if not opened:
                     raise ValueError("SIMULATED_OPEN_FAILED")
 
+                intratrade_observations += 1
+                unrealized_pnl = evaluate_open_position(
+                    controller.get_position(), entry, at
+                )
+                if unrealized_pnl is None:
+                    status = "NOT_VALIDATED"
+                    reason = "MARK_TO_MARKET_EVIDENCE_UNAVAILABLE"
+                    if mark_to_market_failure is None:
+                        mark_to_market_failure = (
+                            "MARK_ECONOMIC_EVIDENCE_UNAVAILABLE"
+                        )
+                    mark_to_market_valid = False
+                    break
+                if not append_equity_mark(
+                    at, balance, unrealized_pnl, "POSITION_OPEN"
+                ):
+                    status = "NOT_VALIDATED"
+                    reason = "EQUITY_MARK_INVALID"
+                    mark_to_market_failure = "INVALID_EQUITY_MARK"
+                    mark_to_market_valid = False
+                    break
+
             except Exception:
+                if status != "NOT_VALIDATED":
+                    status = "NOT_VALIDATED"
+                    reason = "OPENING_INPUTS_REJECTED"
                 status = "NOT_VALIDATED"
-                reason = "OPENING_INPUTS_REJECTED"
                 break
 
         self.set_open_trade(controller.get_position())
@@ -473,6 +801,60 @@ class BacktestEngine:
         stats["execution_authorized"] = False
         stats["promotion_authorized"] = False
         stats["daily_boundary"] = "UTC"
+        stats["historical_evidence_gate"] = {
+            "status": "BLOCKED",
+            "reason": "AUTHENTICATED_HISTORICAL_SOURCE_NOT_CONFIGURED",
+            "execution_authorized": False,
+            "promotion_authorized": False,
+        }
+        stats["operational_gate"] = "BLOCKED"
+        stats["gap_fill_policy"] = (
+            "STOP_GAP_AT_BAR_OPEN; TARGET_GAP_AT_LIMIT; "
+            "INTRABAR_ORDER_AMBIGUITY_REJECTED"
+        )
+        mark_to_market_complete = (
+            status == "COMPLETED"
+            and mark_to_market_valid
+            and bool(equity_curve)
+        )
+        stats["mark_to_market"] = {
+            "status": "VALIDATED" if mark_to_market_complete else "NOT_VALIDATED",
+            "reason": (
+                None
+                if mark_to_market_complete
+                else mark_to_market_failure or reason or "MARK_TO_MARKET_INCOMPLETE"
+            ),
+            "account_currency": account_currency,
+            "equity_curve": equity_curve,
+            "peak_equity": (
+                equity_peak if mark_to_market_complete else None
+            ),
+            "max_observed_drawdown": (
+                max_observed_drawdown if mark_to_market_complete else None
+            ),
+            "drawdown_basis": "observed_bar_close_and_utc_day_open",
+            "open_position_observations": intratrade_observations,
+            "intratrade_drawdown": {
+                "status": (
+                    "NOT_VALIDATED"
+                    if intratrade_observations
+                    else "NOT_APPLICABLE"
+                ),
+                "max_drawdown": None,
+                "reason": (
+                    "OHLC_INTRABAR_SEQUENCE_UNAVAILABLE"
+                    if intratrade_observations
+                    else None
+                ),
+            },
+            "execution_authorized": False,
+            "promotion_authorized": False,
+        }
+        if day is not None:
+            self.daily_risk_context = {
+                "utc_day": day.isoformat(),
+                "day_start_balance": day_start,
+            }
         return stats
 
     def get_monetary_balance(
@@ -955,6 +1337,8 @@ class BacktestEngine:
         self.total_bars = 0
 
         self.economic_evaluations.clear()
+        self.daily_risk_start_context = None
+        self.daily_risk_context = None
 
         Logger.info(
 

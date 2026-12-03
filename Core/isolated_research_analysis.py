@@ -2,8 +2,12 @@
 
 import multiprocessing
 import math
+import os
+import pickle
 import threading
 import time
+
+from multiprocessing.reduction import ForkingPickler
 
 from Core.strategy_research_worker import validate_research_parameters
 
@@ -154,6 +158,27 @@ def _worker(connection, parameters, timeout):
             if request is None:
                 break
 
+            if (
+                isinstance(request, tuple)
+                and len(request) == 2
+                and request[0] == "RESEARCH_SESSION"
+            ):
+                from Core.strategy_research_worker import (
+                    run_research_session,
+                )
+
+                result = run_research_session(
+                    parameters=parameters,
+                    analysis_engine=analysis,
+                    **request[1],
+                )
+                _send_with_timeout(
+                    connection,
+                    ("SESSION_RESULT", result),
+                    timeout,
+                )
+                continue
+
             data, price, symbol, balance = request
 
             result = analysis.analyze(
@@ -258,6 +283,83 @@ class IsolatedResearchAnalysis:
 
             if status != "RESULT" or not isinstance(result, dict):
                 raise RuntimeError("INVALID_ANALYSIS_RESULT")
+
+            return result
+
+        except BaseException as operation_error:
+            self._unusable = True
+            try:
+                self.close()
+            except Exception as cleanup_error:
+                raise cleanup_error from operation_error
+            raise
+
+    def run_research_session(
+        self,
+        *,
+        data,
+        symbol,
+        initial_capital,
+        account_currency,
+        sizing_provider,
+        economic_inputs_provider,
+    ):
+        """Run a quantitative backtest using this isolated worker process."""
+        if (
+            self._unusable
+            or self.process is None
+            or not self.process.is_alive()
+        ):
+            raise RuntimeError("RESEARCH_WORKER_UNAVAILABLE")
+
+        if (
+            not callable(sizing_provider)
+            or not callable(economic_inputs_provider)
+        ):
+            raise ValueError("INVALID_RESEARCH_PROVIDER")
+
+        request = (
+            "RESEARCH_SESSION",
+            {
+                "data": data,
+                "symbol": symbol,
+                "initial_capital": initial_capital,
+                "account_currency": account_currency,
+                "sizing_provider": sizing_provider,
+                "economic_inputs_provider": economic_inputs_provider,
+                "worker_pid": self.process.pid,
+                "parent_pid": os.getpid(),
+            },
+        )
+
+        try:
+            ForkingPickler.dumps(request)
+        except (AttributeError, TypeError, pickle.PickleError) as error:
+            raise ValueError(
+                "UNSERIALIZABLE_RESEARCH_SESSION_INPUT"
+            ) from error
+
+        try:
+            _send_with_timeout(
+                self.connection,
+                request,
+                self.timeout,
+            )
+
+            status, result = self._receive()
+
+            if status != "SESSION_RESULT" or not isinstance(result, dict):
+                raise RuntimeError("INVALID_RESEARCH_SESSION_RESULT")
+
+            if result.get("parameters") != self.parameters:
+                raise RuntimeError("PARAMETER_BINDING_FAILED")
+
+            if (
+                result.get("research_only") is not True
+                or result.get("execution_authorized") is not False
+                or result.get("promotion_authorized") is not False
+            ):
+                raise RuntimeError("INVALID_RESEARCH_SESSION_AUTHORIZATION")
 
             return result
 

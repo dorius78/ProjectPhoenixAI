@@ -102,6 +102,12 @@ def _safe_identifier(value, field_name):
     return value
 
 
+def _safe_evidence_id(value):
+    if isinstance(value, str) and _UUID_RE.fullmatch(value):
+        return value
+    return _safe_identifier(value, "evidence_id")
+
+
 def _safe_hash(value, field_name):
     if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
         raise EconomicEvidenceAuditJournalError(f"{field_name} must be SHA-256 hex")
@@ -287,7 +293,7 @@ class EconomicEvidenceAuditJournal:
         for result in payload["results"]:
             if not isinstance(result, dict):
                 raise EconomicEvidenceAuditJournalError("report result must be an object")
-            _safe_identifier(result.get("evidence_id"), "report evidence_id")
+            _safe_evidence_id(result.get("evidence_id"))
             _safe_hash(result.get("record_sha256"), "report evidence hash")
             if result.get("model_eligible") is not False:
                 raise EconomicEvidenceAuditJournalError(
@@ -324,7 +330,7 @@ class EconomicEvidenceAuditJournal:
         reason,
         protocol_version=PROTOCOL_VERSION,
     ):
-        evidence_id = _safe_identifier(evidence_id, "evidence_id")
+        evidence_id = _safe_evidence_id(evidence_id)
         evidence_hash = _safe_hash(evidence_sha256, "evidence_sha256")
         report_id = _safe_identifier(report_id, "report_id")
         report_hash = _safe_hash(report_sha256, "report_sha256")
@@ -342,9 +348,12 @@ class EconomicEvidenceAuditJournal:
             raise EconomicEvidenceAuditJournalError(
                 "formal_verification_result is unsupported"
             )
-        if decision_type == "APPROVE" and formal_verification_result != "FORMALLY_CHECKED":
+        if decision_type == "APPROVE" and formal_verification_result not in {
+            "FORMALLY_CHECKED", "HISTORICAL_APPROVED"
+        }:
             raise EconomicEvidenceAuditJournalError(
-                "APPROVE requires a matching FORMALLY_CHECKED report; this does not promote evidence"
+                "APPROVE requires a matching FORMALLY_CHECKED or HISTORICAL_APPROVED "
+                "report; this does not promote evidence"
             )
 
         report_row = self.connection.execute(
@@ -443,7 +452,7 @@ class EconomicEvidenceAuditJournal:
                 f"SELECT * FROM {EVENTS_TABLE} ORDER BY sequence_id"
             ).fetchall()
         else:
-            evidence_id = _safe_identifier(evidence_id, "evidence_id")
+            evidence_id = _safe_evidence_id(evidence_id)
             rows = self.connection.execute(
                 f"SELECT * FROM {EVENTS_TABLE} WHERE evidence_id = ? ORDER BY sequence_id",
                 (evidence_id,),
@@ -459,7 +468,7 @@ class EconomicEvidenceAuditJournal:
         return None if row is None else dict(row)
 
     def audit_evidence(self, evidence_id, evidence_sha256):
-        evidence_id = _safe_identifier(evidence_id, "evidence_id")
+        evidence_id = _safe_evidence_id(evidence_id)
         evidence_hash = _safe_hash(evidence_sha256, "evidence_sha256")
         events = self.list_events(evidence_id)
         if any(item["evidence_sha256"] != evidence_hash for item in events):

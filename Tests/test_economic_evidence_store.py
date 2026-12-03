@@ -327,7 +327,7 @@ def _append_terms_with_reference(store, reference):
     )
 
 
-def test_model_evidence_contract_accepts_explicit_historical_record(tmp_path):
+def test_store_status_does_not_promote_model_evidence(tmp_path):
     with EconomicEvidenceStore(tmp_path / "evidence.db") as store:
         record = _append_terms(store)
         model_evidence = record.to_model_evidence()
@@ -378,5 +378,6 @@ def test_model_evidence_contract_accepts_explicit_historical_record(tmp_path):
             price_basis="MID",
         )
         result = EconomicModelV1().evaluate(trade, instrument, costs)
-        assert result.validation_status == "VALIDATED"
-        assert result.net_pnl_account_currency == Decimal("0.1")
+        assert model_evidence.verified is False
+        assert result.validation_status == "NOT_VALIDATED"
+        assert result.net_pnl_account_currency is None

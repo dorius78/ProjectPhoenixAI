@@ -24,6 +24,7 @@ from Database.economic_evidence_store import (
 
 _HASH_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_QUANTITY_UNIT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._:/#_-]{0,199}$")
 _SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{1,31}$")
 _BROKER_SYMBOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$")
 _REVIEWER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._@-]{1,99}$")
@@ -279,7 +280,9 @@ class EconomicEvidenceVerifier:
             key = (
                 record.canonical_symbol,
                 record.evidence_type,
-                record.timeframe if record.evidence_type in {"spread", "chart_price_basis"} else None,
+                record.timeframe
+                if record.evidence_type in {"spread", "chart_price_basis", "historical_price"}
+                else None,
                 record.from_currency if record.evidence_type == "currency_conversion" else None,
                 record.to_currency if record.evidence_type == "currency_conversion" else None,
             )
@@ -616,6 +619,11 @@ class EconomicEvidenceVerifier:
             not isinstance(record.value, str) or record.value not in {"BID", "LAST", "MID"}
         ):
             errors.append("chart price basis value is invalid")
+        if record.evidence_type == "quantity_unit" and (
+            not isinstance(record.value, str)
+            or not _QUANTITY_UNIT_RE.fullmatch(record.value)
+        ):
+            errors.append("quantity unit value is invalid")
         if record.evidence_type == "currency_conversion":
             if (
                 not _is_currency(record.from_currency)
@@ -630,12 +638,14 @@ class EconomicEvidenceVerifier:
                 if not number.is_finite():
                     errors.append("numeric value is not finite")
                 if isinstance(record.evidence_type, str) and record.evidence_type in {
-                    "contract_size", "price_value_per_quantity", "tick_size", "currency_conversion"
+                    "contract_size", "price_value_per_quantity", "tick_size",
+                    "currency_conversion", "historical_price"
                 } and number <= 0:
                     errors.append("numeric value must be positive for this evidence type")
                 if isinstance(record.evidence_type, str) and record.evidence_type in {
                     "contract_size", "price_value_per_quantity", "tick_size", "tick_value",
-                    "spread", "commission", "slippage", "currency_conversion"
+                    "spread", "commission", "slippage", "currency_conversion",
+                    "historical_price"
                 } and number < 0:
                     errors.append("numeric value cannot be negative for this evidence type")
         except (InvalidOperation, TypeError, ValueError):

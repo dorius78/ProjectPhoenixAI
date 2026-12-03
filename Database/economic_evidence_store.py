@@ -35,11 +35,13 @@ _UNIT_BY_TYPE = {
     "tick_value": {"currency_per_tick_per_quantity"},
     "profit_currency": {"ISO4217"},
     "account_currency": {"ISO4217"},
+    "quantity_unit": {"enum"},
     "spread": {"price_unit", "broker_point"},
     "commission": {"money_per_lot_per_side", "money_posting"},
     "slippage": {"price_unit"},
     "financing": {"money_per_lot_per_rollover", "money_posting"},
     "currency_conversion": {"target_currency_per_source_currency"},
+    "historical_price": {"price_unit"},
     "chart_price_basis": {"enum"},
 }
 
@@ -62,12 +64,14 @@ _NON_NEGATIVE_TYPES = {
     "commission",
     "slippage",
     "currency_conversion",
+    "historical_price",
 }
 _TIMEFRAMES = {"1m", "5m", "15m", "30m", "1h", "4h", "1d"}
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9._-]{1,31}$")
 _BROKER_SYMBOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$")
 _SAFE_LABEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._:/#-]{0,199}$")
+_ENUM_VALUE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._:/#_-]{0,199}$")
 _SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _SENSITIVE_TEXT_RE = re.compile(
     r"(?i)(password|passwd|token|secret|login|account[_ -]?(?:number|no|id)|"
@@ -131,16 +135,13 @@ class EconomicEvidenceRecord:
     to_currency: str | None = None
 
     def to_model_evidence(self):
-        """Map provenance to EconomicModelV1's Evidence without validating it."""
+        """Map provenance without promoting store claims to model verification."""
         from Core.economic_model import Evidence
 
         return Evidence(
             source=self.source,
             reference=self.source_reference or self.original_content_sha256 or self.record_sha256,
-            verified=(
-                self.evidence_scope == "HISTORICAL"
-                and self.verification_status == "HISTORICAL_VERIFIED"
-            ),
+            verified=False,
             valid_from=self.valid_from_utc,
             valid_until=self.valid_until_utc,
         )
@@ -196,7 +197,8 @@ def _decimal_value(value, evidence_type: str) -> str:
     if evidence_type in _NON_NEGATIVE_TYPES and decimal_value < 0:
         raise EconomicEvidenceError("value cannot be negative for this evidence type")
     if evidence_type in {
-        "contract_size", "price_value_per_quantity", "tick_size", "currency_conversion"
+        "contract_size", "price_value_per_quantity", "tick_size",
+        "currency_conversion", "historical_price"
     } and decimal_value <= 0:
         raise EconomicEvidenceError("value must be positive for this evidence type")
     return format(decimal_value, "f")
@@ -409,6 +411,10 @@ class EconomicEvidenceStore:
         elif evidence_type == "chart_price_basis":
             if not isinstance(value, str) or value not in {"BID", "LAST", "MID"}:
                 raise EconomicEvidenceError("chart_price_basis value must be BID, LAST, or MID")
+            normalized_value = value
+        elif evidence_type == "quantity_unit":
+            if not isinstance(value, str) or not _ENUM_VALUE_RE.fullmatch(value):
+                raise EconomicEvidenceError("quantity_unit value has an invalid format")
             normalized_value = value
         elif unit in _NUMERIC_UNITS:
             normalized_value = _decimal_value(value, evidence_type)

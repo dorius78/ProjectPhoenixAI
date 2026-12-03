@@ -306,7 +306,7 @@ def test_quantitative_safety(case, expected):
         return inputs
 
     def protected_economics(trade):
-        if case == "missing_close":
+        if case == "missing_close" and trade.get("status") == "CLOSED":
             return None
 
         return original_economics(trade)
@@ -1534,7 +1534,7 @@ def test_walk_forward_end_to_end():
     )
 
     terms = InstrumentTerms(
-        symbol="TESTUSD",
+        symbol="EURUSD",
         quantity_unit="lots",
         price_value_per_quantity=D("100"),
         profit_currency="USD",
@@ -1647,7 +1647,7 @@ def test_walk_forward_end_to_end():
 
     inputs = {
         "data": complete,
-        "symbol": "TESTUSD",
+        "symbol": "EURUSD",
         "selection_bars": 200,
         "evaluation_bars": 2,
         "strategy_selector": selector,
@@ -1664,6 +1664,8 @@ def test_walk_forward_end_to_end():
     assert report["planned_windows"] == 2
     assert report["processed_windows"] == 2
     assert report["final_capital"] == D("10356")
+    assert report["operational_gate"] == "BLOCKED"
+    assert report["historical_evidence_gate"]["status"] == "BLOCKED"
 
     assert selected == [data.index[99], data.index[101]]
     assert len(received) == 2
@@ -1681,8 +1683,24 @@ def test_walk_forward_end_to_end():
     assert aggregate["wins"] == 2
     assert aggregate["losses"] == 0
     assert aggregate["roi"] == D("3.56")
-    assert aggregate["max_drawdown"] == D("0")
+    assert aggregate["closed_trade_drawdown"] == D("0")
+    assert aggregate["max_drawdown"] == D("4")
+    assert aggregate["drawdown_basis"] == (
+        "observed_bar_close_and_utc_day_open_across_windows"
+    )
+    assert aggregate["operational_gate"] == "BLOCKED"
+    assert aggregate["mark_to_market"]["status"] == "VALIDATED"
+    assert aggregate["mark_to_market"]["intratrade_drawdown_status"] == (
+        "NOT_VALIDATED"
+    )
     assert aggregate["profit_factor"] is None
+
+    assert aggregate["average_net_win"] == D("178")
+    assert aggregate["average_net_loss"] is None
+    assert aggregate["net_payoff_ratio"] is None
+    assert aggregate["net_expectancy_per_trade"] == D("178")
+    assert aggregate["breakeven_win_rate_nonzero_percent"] is None
+
 
     robust = assess_walk_forward_robustness(report)
 
@@ -1695,6 +1713,43 @@ def test_walk_forward_end_to_end():
     assert robust["net_profit_without_best_window"] == D("176")
     assert robust["minimum_window_trades"] == 1
     assert robust["robustness_status"] == "MEASURED_NOT_APPROVED"
+
+    from Core.oos_economic_robustness import (
+        calculate_oos_economic_robustness,
+        verify_oos_economic_robustness,
+    )
+    from Core.scientific_validation_policy import (
+        PolicyProfile,
+        ScientificValidationPolicy,
+    )
+
+    stress_policy = ScientificValidationPolicy(
+        profile=PolicyProfile(
+            account_type="ORDINARY",
+            ftmo_phase=None,
+            broker_id="TEST_BROKER",
+            symbol="EURUSD",
+            timeframe="H1",
+            account_currency="USD",
+        )
+    )
+    stress = calculate_oos_economic_robustness(
+        stress_policy,
+        report,
+        evidence_origin="SYNTHETIC",
+        source_authority_verified=False,
+    )
+    assert stress["status"] == "ACCOUNTING_STRESS_RECALCULATED"
+    assert D(stress["scenarios"]["BASELINE"]["net_pnl"]) == D("356")
+    assert stress["risk_assessment"]["status"] == "INSUFFICIENT"
+    assert stress["execution_simulation_performed"] is False
+    assert stress["promotion_authorized"] is False
+    assert verify_oos_economic_robustness(
+        stress_policy,
+        report,
+        stress,
+        source_authority_verified=False,
+    ) is None
 
     for item in (report, aggregate, robust):
         assert item["execution_authorized"] is False
@@ -1902,6 +1957,13 @@ def test_walk_forward_losses_and_failure():
     assert aggregate["losses"] == 2
     assert aggregate["wins"] == 0
     assert aggregate["profit_factor"] == D("0")
+    assert aggregate["total_trades"] == 2
+    assert aggregate["breakeven"] == 0
+    assert aggregate["average_net_win"] is None
+    assert aggregate["average_net_loss"] == D("94")
+    assert aggregate["net_payoff_ratio"] is None
+    assert aggregate["net_expectancy_per_trade"] == D("-94")
+    assert aggregate["breakeven_win_rate_nonzero_percent"] is None
 
     robust = assess_walk_forward_robustness(report)
 
@@ -1911,6 +1973,184 @@ def test_walk_forward_losses_and_failure():
     assert robust["profit_concentration_percent"] is None
     assert robust["worst_window_net_profit"] == D("-94")
     assert robust["promotion_authorized"] is False
+
+    # B43C4B2: mixed net wins and losses.
+    from decimal import localcontext, Inexact
+
+    mixed_data = complete.copy()
+    mixed_data.loc[data.index[101], "High"] = 102.0
+    mixed_data.loc[data.index[101], "Low"] = 100.0
+    mixed_data.loc[data.index[101], "Close"] = 102.0
+
+    mixed_inputs = dict(inputs)
+    mixed_inputs["data"] = mixed_data
+
+    mixed_report = run_walk_forward(**mixed_inputs)
+    assert mixed_report["status"] == "COMPLETED"
+
+    mixed = aggregate_walk_forward(mixed_report)
+    assert mixed is not None
+
+    assert mixed["total_trades"] == 2
+    assert mixed["wins"] == 1
+    assert mixed["losses"] == 1
+    assert mixed["breakeven"] == 0
+    assert mixed["win_rate"] == D("50")
+
+    pnls = [
+        D(str(trade["net_pnl"]))
+        for window in mixed_report["windows"]
+        for trade in window["result"]["economic_validation"]["cost_ledger"]
+    ]
+
+    assert len(pnls) == 2
+    assert pnls[0] == D("176")
+    assert pnls[1] < D("0")
+
+    win = pnls[0]
+    loss = -pnls[1]
+
+    with localcontext() as ctx:
+        ctx.prec = 28
+        ctx.traps[Inexact] = False
+
+        assert mixed["average_net_win"] == win
+        assert mixed["average_net_loss"] == loss
+        assert mixed["net_payoff_ratio"] == win / loss
+        assert mixed["net_expectancy_per_trade"] == (win - loss) / 2
+        assert mixed["breakeven_win_rate_nonzero_percent"] == (
+            loss * 100 / (win + loss)
+        )
+        assert mixed["profit_factor"] == win / loss
+
+    assert mixed["net_profit"] == win - loss
+    assert mixed["capital"] == D("10000") + win - loss
+    assert mixed["capital"] == mixed_report["final_capital"]
+    assert mixed["operational_gate"] == "BLOCKED"
+    assert mixed["execution_authorized"] is False
+    assert mixed["promotion_authorized"] is False
+
+    # B43C4B32: net breakeven through synthetic economic costs.
+    from dataclasses import replace
+
+    zero_data = mixed_data.copy()
+    zero_data.loc[data.index[103], "High"] = 102.0
+    zero_data.loc[data.index[103], "Low"] = 100.0
+    zero_data.loc[data.index[103], "Close"] = 102.0
+
+    reference_inputs = dict(inputs)
+    reference_inputs["data"] = zero_data
+
+    reference_report = run_walk_forward(**reference_inputs)
+    assert reference_report["status"] == "COMPLETED"
+
+    reference_ledger = reference_report["windows"][1]["result"][
+        "economic_validation"
+    ]["cost_ledger"]
+
+    assert len(reference_ledger) == 1
+
+    extra_cost = D(str(reference_ledger[0]["net_pnl"]))
+    assert extra_cost > D("0")
+
+    def zero_economics(trade):
+        economic_inputs = economics(trade)
+
+        if trade["close_time"] == data.index[103]:
+            costs = economic_inputs.costs
+            commission = costs.commission_exit
+
+            economic_inputs = replace(
+                economic_inputs,
+                costs=replace(
+                    costs,
+                    commission_exit=replace(
+                        commission,
+                        amount=commission.amount + extra_cost,
+                    ),
+                ),
+            )
+
+        return economic_inputs
+
+    zero_inputs = dict(reference_inputs)
+    zero_inputs["economic_inputs_provider"] = zero_economics
+
+    zero_report = run_walk_forward(**zero_inputs)
+    assert zero_report["status"] == "COMPLETED"
+
+    zero = aggregate_walk_forward(zero_report)
+    assert zero is not None
+
+    zero_pnls = [
+        D(str(trade["net_pnl"]))
+        for window in zero_report["windows"]
+        for trade in window["result"]["economic_validation"]["cost_ledger"]
+    ]
+
+    assert zero_pnls == [D("176"), D("0")]
+    assert zero["total_trades"] == 2
+    assert zero["wins"] == 1
+    assert zero["losses"] == 0
+    assert zero["breakeven"] == 1
+    assert zero["win_rate"] == D("50")
+    assert zero["average_net_win"] == D("176")
+    assert zero["average_net_loss"] is None
+    assert zero["net_payoff_ratio"] is None
+    assert zero["net_expectancy_per_trade"] == D("88")
+    assert zero["breakeven_win_rate_nonzero_percent"] is None
+    assert zero["profit_factor"] is None
+    assert zero["net_profit"] == D("176")
+    assert zero["capital"] == D("10176")
+    assert zero["operational_gate"] == "BLOCKED"
+    assert zero["execution_authorized"] is False
+    assert zero["promotion_authorized"] is False
+
+    # B43C4B44: genuine no-trade walk-forward scenario.
+    no_trade_calls = []
+
+    class NoTradeAnalysis:
+        def analyze(self, data, price, symbol, account_balance):
+            no_trade_calls.append(account_balance)
+            return {
+                "signal": {"valid": False},
+                "trade": None,
+            }
+
+    def unexpected_economics(trade):
+        pytest.fail("Economic provider called without a trade")
+
+    no_trade_inputs = dict(inputs)
+    no_trade_inputs["analysis_factory"] = lambda parameters: NoTradeAnalysis()
+    no_trade_inputs["economic_inputs_provider"] = unexpected_economics
+
+    no_trade_report = run_walk_forward(**no_trade_inputs)
+
+    assert no_trade_calls
+    assert all(
+        D(str(balance)) == D("10000")
+        for balance in no_trade_calls
+    )
+
+    assert no_trade_report["status"] in (
+        "COMPLETED",
+        "NOT_VALIDATED",
+    )
+
+    assert aggregate_walk_forward(no_trade_report) is None
+    assert assess_walk_forward_robustness(no_trade_report) is None
+    assert no_trade_report["execution_authorized"] is False
+    assert no_trade_report["promotion_authorized"] is False
+
+    if no_trade_report["status"] == "COMPLETED":
+        assert no_trade_report["final_capital"] == D("10000")
+        assert no_trade_report["processed_windows"] == 2
+
+        for window in no_trade_report["windows"]:
+            ledger = window["result"]["economic_validation"]["cost_ledger"]
+            assert not ledger
+    else:
+        assert no_trade_report["final_capital"] is None
 
     selected.clear()
     balances.clear()
@@ -1937,3 +2177,470 @@ def test_walk_forward_losses_and_failure():
     print("CUMULATIVE DRAWDOWN: PASS")
     print("FAILED WINDOW INTERRUPTION: PASS")
     print("INCOMPLETE AGGREGATION: BLOCKED")
+
+
+def test_walk_forward_preserves_daily_risk_budget_same_utc_day(monkeypatch):
+    from decimal import Decimal as D
+    from datetime import timedelta
+    import pandas as pd
+
+    from Config import settings
+    from Core.backtest_economic_adapter import BacktestEconomicInputs
+    from Core.economic_model import (
+        Evidence, InstrumentTerms, TradeCosts,
+        PriceObservation, MoneyObservation,
+    )
+    from Core.strategy_evaluation_protocol import run_walk_forward
+
+    monkeypatch.setattr(settings, "MAX_RISK", 100.0)
+    monkeypatch.setattr(settings, "MAX_DAILY_LOSS_PERCENT", 3.0)
+
+    index = pd.date_range(
+        "2026-11-30 10:00",
+        periods=104,
+        freq="min",
+        tz="UTC",
+    )
+    data = pd.DataFrame(
+        {
+            "Open": [100.0] * len(index),
+            "High": [100.0] * len(index),
+            "Low": [100.0] * len(index),
+            "Close": [100.0] * len(index),
+        },
+        index=index,
+    )
+    data.loc[index[101], "Low"] = 99.0
+    data.loc[index[103], "Low"] = 99.0
+
+    proof = Evidence(
+        source="synthetic test fixture",
+        reference="G2-DAILY-RISK",
+        verified=True,
+        valid_from=index[0],
+        valid_until=index[-1] + timedelta(minutes=1),
+    )
+    terms = InstrumentTerms(
+        symbol="TESTUSD",
+        quantity_unit="lots",
+        price_value_per_quantity=D("100"),
+        profit_currency="USD",
+        account_currency="USD",
+        evidence=proof,
+    )
+
+    class Analysis:
+        def analyze(self, data, price, symbol, account_balance):
+            return {
+                "signal": {"valid": True},
+                "trade": {
+                    "symbol": symbol,
+                    "side": "BUY",
+                    "entry": price,
+                    "stop_loss": price - 1,
+                    "take_profit": price + 2,
+                },
+            }
+
+    def sizing(trade, at):
+        return {
+            "price_basis": "MID",
+            "instrument": terms,
+            "estimated_cost_per_lot": D("10"),
+            "cost_evidence": proof,
+            "conversions": {},
+            "minimum_volume": D("1"),
+            "maximum_volume": D("100"),
+            "volume_step": D("0.01"),
+        }
+
+    def economics(trade):
+        opened = trade["open_time"]
+        closed = trade["close_time"]
+
+        def evidence(at, reference):
+            return Evidence(
+                source="synthetic test fixture",
+                reference=reference,
+                verified=True,
+                valid_from=at,
+                valid_until=at,
+            )
+
+        def price(at, reference):
+            return PriceObservation(
+                value=D("0"),
+                observed_at=at,
+                evidence=evidence(at, reference),
+            )
+
+        def money(at, reference, amount):
+            return MoneyObservation(
+                amount=D(amount),
+                currency="USD",
+                observed_at=at,
+                evidence=evidence(at, reference),
+            )
+
+        return BacktestEconomicInputs(
+            quantity_unit="lots",
+            price_basis="MID",
+            instrument=terms,
+            costs=TradeCosts(
+                spread_entry=price(opened, "spread-entry"),
+                spread_exit=price(closed, "spread-exit"),
+                slippage_entry=price(opened, "slippage-entry"),
+                slippage_exit=price(closed, "slippage-exit"),
+                commission_entry=money(
+                    opened, "commission-entry", "2"
+                ),
+                commission_exit=money(
+                    closed, "commission-exit", "2"
+                ),
+                financing=(money(closed, "financing", "0"),),
+            ),
+            conversions={},
+        )
+
+    earlier = data.iloc[[0] * 100].copy()
+    earlier.index = pd.date_range(
+        end=data.index[0] - pd.Timedelta(minutes=1),
+        periods=100,
+        freq="min",
+    )
+    complete = pd.concat([earlier, data])
+
+    report = run_walk_forward(
+        data=complete,
+        symbol="TESTUSD",
+        selection_bars=200,
+        evaluation_bars=2,
+        strategy_selector=lambda _: {
+            "EMA_FAST": 12,
+            "EMA_SLOW": 26,
+        },
+        analysis_factory=lambda _: Analysis(),
+        initial_capital=D("10000"),
+        account_currency="USD",
+        sizing_provider=sizing,
+        economic_inputs_provider=economics,
+    )
+
+    first, second = report["windows"]
+    first_balance = first["result"]["monetary_balance"]
+
+    assert report["status"] == "NOT_VALIDATED"
+    assert report["reason"] == "WINDOW_VALIDATION_FAILED"
+    assert report["processed_windows"] == 2
+    assert first["result"]["quantitative_status"] == "COMPLETED"
+    assert first_balance is not None
+    assert first_balance - D("9700") < D("110")
+    assert first["daily_risk_start_context"] == {
+        "utc_day": "2026-11-30",
+        "day_start_balance": D("10000"),
+    }
+    assert second["initial_capital"] == first_balance
+    assert second["daily_risk_start_context"] == {
+        "utc_day": "2026-11-30",
+        "day_start_balance": D("10000"),
+    }
+    assert second["daily_risk_context"] == {
+        "utc_day": "2026-11-30",
+        "day_start_balance": D("10000"),
+    }
+    assert second["result"]["quantitative_reason"] == (
+        "MONETARY_SIZING_REJECTED"
+    )
+    assert report["daily_risk_context"] == second["daily_risk_context"]
+
+
+def _overnight_equity_fixture():
+    from datetime import timedelta
+    from decimal import Decimal as D
+    import pandas as pd
+
+    from Core.backtest_economic_adapter import BacktestEconomicInputs
+    from Core.economic_model import (
+        Evidence, InstrumentTerms, TradeCosts,
+        PriceObservation, MoneyObservation,
+    )
+
+    index = pd.date_range(
+        "2026-11-30 22:19",
+        periods=104,
+        freq="min",
+        tz="UTC",
+    )
+    data = pd.DataFrame(
+        {
+            "Open": [100.0] * len(index),
+            "High": [100.5] * len(index),
+            "Low": [99.5] * len(index),
+            "Close": [100.0] * len(index),
+        },
+        index=index,
+    )
+    data.loc[index[103], "Low"] = 99.0
+    proof = Evidence(
+        source="synthetic test fixture",
+        reference="G2-OVERNIGHT-EQUITY",
+        verified=True,
+        valid_from=index[0],
+        valid_until=index[-1] + timedelta(minutes=1),
+    )
+    terms = InstrumentTerms(
+        symbol="TESTUSD",
+        quantity_unit="lots",
+        price_value_per_quantity=D("100"),
+        profit_currency="USD",
+        account_currency="USD",
+        evidence=proof,
+    )
+
+    class Analysis:
+        def analyze(self, data, price, symbol, account_balance):
+            return {
+                "signal": {"valid": True},
+                "trade": {
+                    "symbol": symbol,
+                    "side": "BUY",
+                    "entry": price,
+                    "stop_loss": price - 1,
+                    "take_profit": price + 2,
+                },
+            }
+
+    def sizing(trade, at):
+        return {
+            "price_basis": "MID",
+            "instrument": terms,
+            "estimated_cost_per_lot": D("10"),
+            "cost_evidence": proof,
+            "conversions": {},
+            "minimum_volume": D("0.01"),
+            "maximum_volume": D("100"),
+            "volume_step": D("0.01"),
+        }
+
+    def economics(trade):
+        opened = trade["open_time"]
+        closed = trade["close_time"]
+
+        def evidence(at, reference):
+            return Evidence(
+                source="synthetic test fixture",
+                reference=reference,
+                verified=True,
+                valid_from=at,
+                valid_until=at,
+            )
+
+        def price(at, reference):
+            return PriceObservation(
+                value=D("0"),
+                observed_at=at,
+                evidence=evidence(at, reference),
+            )
+
+        def money(at, reference, amount):
+            return MoneyObservation(
+                amount=D(amount),
+                currency="USD",
+                observed_at=at,
+                evidence=evidence(at, reference),
+            )
+
+        return BacktestEconomicInputs(
+            quantity_unit="lots",
+            price_basis="MID",
+            instrument=terms,
+            costs=TradeCosts(
+                spread_entry=price(opened, "spread-entry"),
+                spread_exit=price(closed, "spread-exit"),
+                slippage_entry=price(opened, "slippage-entry"),
+                slippage_exit=price(closed, "slippage-exit"),
+                commission_entry=money(
+                    opened, "commission-entry", "2"
+                ),
+                commission_exit=money(
+                    closed, "commission-exit", "2"
+                ),
+                financing=(money(closed, "financing", "0"),),
+            ),
+            conversions={},
+        )
+
+    return index, data, Analysis, sizing, economics
+
+
+def test_overnight_mark_to_market_equity_and_validator():
+    from copy import deepcopy
+    from decimal import Decimal as D
+
+    from Core.backtest_engine import BacktestEngine
+    from Core.strategy_validator import StrategyValidator
+
+    _, data, Analysis, sizing, economics = _overnight_equity_fixture()
+    engine = BacktestEngine()
+    result = engine.run_quantitative_backtest(
+        data=data,
+        symbol="TESTUSD",
+        analysis=Analysis(),
+        initial_capital=D("10000"),
+        account_currency="USD",
+        sizing_provider=sizing,
+        economic_inputs_provider=economics,
+    )
+
+    mark = result["mark_to_market"]
+    day_open = next(
+        row for row in mark["equity_curve"]
+        if row["observation"] == "UTC_DAY_OPEN"
+    )
+
+    assert result["quantitative_status"] == "COMPLETED"
+    assert result["historical_evidence_gate"]["status"] == "BLOCKED"
+    assert result["operational_gate"] == "BLOCKED"
+    assert result["execution_authorized"] is False
+    assert engine.daily_risk_start_context == {
+        "utc_day": "2026-11-30",
+        "day_start_balance": D("10000"),
+    }
+    assert engine.daily_risk_context == {
+        "utc_day": "2026-12-01",
+        "day_start_balance": D("9996"),
+    }
+    assert day_open["unrealized_net_pnl"] == D("-4")
+    assert day_open["equity"] == D("9996")
+    assert mark["status"] == "VALIDATED"
+    assert mark["peak_equity"] == D("10000")
+    assert mark["max_observed_drawdown"] > 0
+    assert mark["intratrade_drawdown"] == {
+        "status": "NOT_VALIDATED",
+        "max_drawdown": None,
+        "reason": "OHLC_INTRABAR_SEQUENCE_UNAVAILABLE",
+    }
+    assert StrategyValidator().verify_quantitative_integrity(
+        result
+    )["valid"] is True
+
+    altered = deepcopy(result)
+    altered["mark_to_market"]["max_observed_drawdown"] += D("1")
+    integrity = StrategyValidator().verify_quantitative_integrity(altered)
+    assert integrity["valid"] is False
+    assert integrity["reason"] == "MARK_TO_MARKET_RECONCILIATION_FAILED"
+
+    altered = deepcopy(result)
+    day_open_row = next(
+        row for row in altered["mark_to_market"]["equity_curve"]
+        if row["observation"] == "UTC_DAY_OPEN"
+    )
+    day_open_row["realized_balance"] += D("1")
+    day_open_row["equity"] += D("1")
+    integrity = StrategyValidator().verify_quantitative_integrity(altered)
+    assert integrity["valid"] is False
+    assert integrity["reason"] == "MARK_TO_MARKET_RECONCILIATION_FAILED"
+
+
+@pytest.mark.parametrize(
+    ("ohlc", "expected_exit", "expected_reason"),
+    [
+        ((98.5, 99.0, 98.0, 98.5), 98.5, "STOP LOSS GAP"),
+        ((103.0, 103.5, 99.5, 103.0), 102.0, "TAKE PROFIT GAP"),
+    ],
+)
+def test_price_gaps_use_explicit_conservative_fills(
+    ohlc, expected_exit, expected_reason
+):
+    from decimal import Decimal as D
+
+    from Core.backtest_engine import BacktestEngine
+
+    index, data, Analysis, sizing, economics = _overnight_equity_fixture()
+    data.loc[index[101], ["Open", "High", "Low", "Close"]] = ohlc
+
+    engine = BacktestEngine()
+    result = engine.run_quantitative_backtest(
+        data=data,
+        symbol="TESTUSD",
+        analysis=Analysis(),
+        initial_capital=D("10000"),
+        account_currency="USD",
+        sizing_provider=sizing,
+        economic_inputs_provider=economics,
+    )
+
+    assert result["quantitative_status"] == "COMPLETED"
+    assert engine.history[0]["close_reason"] == expected_reason
+    assert engine.history[0]["exit"] == expected_exit
+    assert engine.daily_risk_context["day_start_balance"] == (
+        D("10000")
+        + engine.economic_evaluations[0].net_pnl_account_currency
+    )
+    assert result["gap_fill_policy"] == (
+        "STOP_GAP_AT_BAR_OPEN; TARGET_GAP_AT_LIMIT; "
+        "INTRABAR_ORDER_AMBIGUITY_REJECTED"
+    )
+    assert result["operational_gate"] == "BLOCKED"
+
+
+@pytest.mark.parametrize("missing", ["open_price", "mark_evidence"])
+def test_overnight_equity_missing_inputs_fail_closed(missing):
+    from decimal import Decimal as D
+
+    from Core.backtest_engine import BacktestEngine
+
+    index, data, Analysis, sizing, economics = _overnight_equity_fixture()
+    if missing == "open_price":
+        data = data.drop(columns=["Open"])
+
+    def insufficient_economics(trade):
+        if (
+            missing == "mark_evidence"
+            and trade["close_time"] == index[101]
+            and trade["open_time"] != trade["close_time"]
+        ):
+            return None
+        return economics(trade)
+
+    result = BacktestEngine().run_quantitative_backtest(
+        data=data,
+        symbol="TESTUSD",
+        analysis=Analysis(),
+        initial_capital=D("10000"),
+        account_currency="USD",
+        sizing_provider=sizing,
+        economic_inputs_provider=insufficient_economics,
+    )
+
+    assert result["quantitative_status"] == "NOT_VALIDATED"
+    assert result["quantitative_reason"] == "OVERNIGHT_EQUITY_UNAVAILABLE"
+    assert result["monetary_balance"] is None
+    assert result["mark_to_market"]["status"] == "NOT_VALIDATED"
+
+
+def test_ambiguous_intrabar_stop_target_order_is_not_validated():
+    from decimal import Decimal as D
+
+    from Core.backtest_engine import BacktestEngine
+
+    index, data, Analysis, sizing, economics = _overnight_equity_fixture()
+    data.loc[index[101], "High"] = 102.0
+    data.loc[index[101], "Low"] = 98.0
+
+    result = BacktestEngine().run_quantitative_backtest(
+        data=data,
+        symbol="TESTUSD",
+        analysis=Analysis(),
+        initial_capital=D("10000"),
+        account_currency="USD",
+        sizing_provider=sizing,
+        economic_inputs_provider=economics,
+    )
+
+    assert result["quantitative_status"] == "NOT_VALIDATED"
+    assert result["quantitative_reason"] == (
+        "INTRABAR_EXIT_ORDER_AMBIGUOUS"
+    )
+    assert result["monetary_balance"] is None
+    assert result["mark_to_market"]["status"] == "NOT_VALIDATED"

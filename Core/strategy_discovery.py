@@ -189,7 +189,12 @@ class StrategyDiscovery:
             setattr(settings, key, value)
 
     @classmethod
-    def _validate_parameter_updates(cls, parameters, error_label="parameters"):
+    def _validate_parameter_updates(
+        cls,
+        parameters,
+        error_label="parameters",
+        validate_period_combinations=True,
+    ):
         if not isinstance(parameters, dict):
             raise ValueError(f"{error_label} deve essere un dizionario.")
 
@@ -203,17 +208,42 @@ class StrategyDiscovery:
                 raise ValueError(f"Valore non valido per {key}.")
 
             current = getattr(settings, key)
-            if isinstance(current, int) and not isinstance(current, bool):
+            if key == "BOLLINGER_STD":
+                pass
+            elif isinstance(current, int) and not isinstance(current, bool):
                 if not isinstance(value, int):
                     raise ValueError(f"Valore intero richiesto per {key}.")
             elif not isinstance(current, float):
                 raise ValueError(f"Tipo di configurazione non supportato per {key}.")
 
-            if (key.endswith("_PERIOD") or key in {"STOP_LOSS_ATR", "TAKE_PROFIT_ATR", "BOLLINGER_STD"}) and value <= 0:
+            if (
+                key.endswith("_PERIOD")
+                or key in {
+                    "EMA_FAST",
+                    "EMA_SLOW",
+                    "MACD_FAST",
+                    "MACD_SLOW",
+                    "MACD_SIGNAL",
+                    "STOP_LOSS_ATR",
+                    "TAKE_PROFIT_ATR",
+                    "BOLLINGER_STD",
+                }
+            ) and value <= 0:
                 raise ValueError(f"Valore deve essere positivo per {key}.")
             if key in {"MIN_CONFIDENCE", "PHOENIX_MIN_CONFIDENCE", "PHOENIX_STRONG_CONFIDENCE"} and value > 100:
                 raise ValueError(f"Confidence fuori intervallo per {key}.")
             validated[key] = value
+
+        if validate_period_combinations:
+            ema_fast = validated.get("EMA_FAST", settings.EMA_FAST)
+            ema_slow = validated.get("EMA_SLOW", settings.EMA_SLOW)
+            if ema_fast >= ema_slow:
+                raise ValueError("EMA_FAST deve essere inferiore a EMA_SLOW.")
+
+            macd_fast = validated.get("MACD_FAST", settings.MACD_FAST)
+            macd_slow = validated.get("MACD_SLOW", settings.MACD_SLOW)
+            if macd_fast >= macd_slow:
+                raise ValueError("MACD_FAST deve essere inferiore a MACD_SLOW.")
 
         return validated
 
@@ -226,7 +256,28 @@ class StrategyDiscovery:
             if not isinstance(values, (list, tuple)) or not values:
                 raise ValueError(f"Spazio parametri non valido per {key}.")
             for value in values:
-                cls._validate_parameter_updates({key: value})
+                cls._validate_parameter_updates(
+                    {key: value},
+                    validate_period_combinations=False,
+                )
+
+        ema_fast_values = parameter_space.get(
+            "EMA_FAST", [settings.EMA_FAST]
+        )
+        ema_slow_values = parameter_space.get(
+            "EMA_SLOW", [settings.EMA_SLOW]
+        )
+        if any(fast >= slow for fast in ema_fast_values for slow in ema_slow_values):
+            raise ValueError("Combinazione EMA_FAST/EMA_SLOW non valida.")
+
+        macd_fast_values = parameter_space.get(
+            "MACD_FAST", [settings.MACD_FAST]
+        )
+        macd_slow_values = parameter_space.get(
+            "MACD_SLOW", [settings.MACD_SLOW]
+        )
+        if any(fast >= slow for fast in macd_fast_values for slow in macd_slow_values):
+            raise ValueError("Combinazione MACD_FAST/MACD_SLOW non valida.")
     # =====================================
     # RESET
     # =====================================

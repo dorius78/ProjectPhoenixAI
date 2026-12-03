@@ -181,6 +181,9 @@ def _validate_financing(financing, *, evidence=None):
     criteria = valid_criteria()
     result_data = valid_result()
     row = result_data["economic_validation"]["cost_ledger"][0]
+    row["financing_debits"] = max(financing, 0)
+    row["financing_credits"] = max(-financing, 0)
+    row["provenance"]["financing_components"] = {"debits": row["financing_debits"], "credits": row["financing_credits"]}
     row["financing_cost"] = financing
     row["net_pnl"] = row["gross_pnl"] - sum(
         row[key]
@@ -193,9 +196,11 @@ def _validate_financing(financing, *, evidence=None):
         for item in result_data["economic_validation"]["cost_ledger"]
     )
     if evidence is not None:
-        row["provenance"]["financing_0"] = evidence
+        row["provenance"]["financing_0"] = {**evidence, "account_amount": str(financing)}
     elif financing < 0:
         row["provenance"].pop("financing_0", None)
+    else:
+        row["provenance"]["financing_0"]["account_amount"] = str(financing)
     return StrategyValidator(approved_policy(criteria)).validate(result_data, criteria)
 
 
