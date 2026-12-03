@@ -509,6 +509,7 @@ def test_research_session_requires_worker_identity_not_process_name():
 
 
 def test_research_session_timeout_terminates_worker():
+    from decimal import Decimal
     import multiprocessing
     import time
 
@@ -547,7 +548,7 @@ def test_research_session_timeout_terminates_worker():
             worker.run_research_session(
                 data=data,
                 symbol="TESTUSD",
-                initial_capital=1,
+                initial_capital=Decimal("10000"),
                 account_currency="USD",
                 sizing_provider=sizing_provider,
                 economic_inputs_provider=_SlowEconomicInputsProvider(

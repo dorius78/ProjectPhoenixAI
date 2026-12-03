@@ -4204,3 +4204,49 @@ Continue the existing scientific validation roadmap.
 Inspect and extend the daily net return endpoint using
 the existing economic and statistical infrastructure.
 Do not duplicate existing modules or activate the policy.
+
+
+## V10.5 B44C1E FINAL REGRESSION PASS - 2026-12-03
+
+### Completed implementation
+
+- Observed UTC daily net equity returns.
+- Explicit expected timestamp coverage checks.
+- Preliminary CASH_NO_TRADE paired observations.
+- Synthetic multiwindow statistical sample construction.
+- Walk-forward economic and ledger reconciliation.
+- Initial interval return recovery.
+- Full monetary change reconciliation across windows.
+- Timeout test monetary input corrected to Decimal("10000").
+- Production timeout and safety controls unchanged.
+
+### Test evidence
+
+- B44 focused tests: 164 passed.
+- Isolated research suite: 25 passed.
+- Original full regression: 2532 passed, 1 failed.
+- Corrected full offline regression: 2533 passed, 0 failed.
+- Final regression duration: 690.98 seconds.
+- Final regression exit code: 0.
+- MT5 connection and demo safety gate tests excluded.
+- Regression report SHA256:
+  1ce2724338fb89b77ecc9dff9070394fa28b66d7eb65a9863bebbad30a93f941
+
+### Remaining scientific gates
+
+- Historical evidence authentication pending.
+- Expected schedule authentication pending.
+- Initial interval full-day verification pending.
+- Interwindow temporal return coverage pending.
+- Authenticated statistical inclusion not authorized.
+- Full execution and intratrade stress validation pending.
+- Approved policy activation not performed.
+
+### Safety and consolidation
+
+- Research only.
+- Execution authorized: FALSE.
+- Promotion authorized: FALSE.
+- Release authorized: FALSE.
+- Existing roadmap preserved.
+- Git consolidation pending B44C3.

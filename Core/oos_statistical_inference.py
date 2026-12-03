@@ -878,3 +878,550 @@ def verify_holm_evidence(policy, sample, statistics, family):
     return None
 
 
+
+
+def calculate_observed_daily_net_returns(
+    equity_curve, *, expected_timestamps=None
+):
+    """Build preliminary UTC close-to-close equity returns.
+
+    Missing calendar days are rejected, never zero-filled.
+    Observed marks do not establish session completeness.
+    """
+    from datetime import datetime, timezone, timedelta
+    from decimal import Decimal, localcontext, Inexact
+
+    if not isinstance(equity_curve, list) or not equity_curve:
+        raise ValueError("DAILY_EQUITY_CURVE_MISSING")
+
+    daily = {}
+    previous_time = None
+
+    with localcontext() as ctx:
+        ctx.prec = 64
+        ctx.traps[Inexact] = True
+
+        for index, row in enumerate(equity_curve):
+            if not isinstance(row, dict):
+                raise ValueError("DAILY_EQUITY_ROW_INVALID")
+
+            if (
+                type(row.get("sequence")) is not int
+                or row["sequence"] != index
+            ):
+                raise ValueError("DAILY_EQUITY_SEQUENCE_INVALID")
+
+            at = datetime.fromisoformat(row["timestamp"])
+
+            if at.utcoffset() is None:
+                raise ValueError("DAILY_EQUITY_TIMEZONE_MISSING")
+
+            at = at.astimezone(timezone.utc)
+
+            if previous_time is not None and at < previous_time:
+                raise ValueError("DAILY_EQUITY_TIME_ORDER_INVALID")
+
+            previous_time = at
+
+            equity = row["equity"]
+            balance = row["realized_balance"]
+            unrealized = row["unrealized_net_pnl"]
+
+            if not all(
+                isinstance(value, Decimal) and value.is_finite()
+                for value in (equity, balance, unrealized)
+            ):
+                raise ValueError("DAILY_EQUITY_AMOUNT_INVALID")
+
+            if equity <= 0 or equity != balance + unrealized:
+                raise ValueError("DAILY_EQUITY_NOT_RECONCILED")
+
+            daily[at.date()] = (at, equity)
+
+    coverage = None
+
+    if expected_timestamps is not None:
+        coverage = assess_expected_equity_coverage(
+            equity_curve, expected_timestamps
+        )
+        if coverage["status"] != "MATCHED":
+            raise ValueError("DAILY_EQUITY_COVERAGE_INCOMPLETE")
+
+    days = sorted(daily)
+
+    if len(days) < 2:
+        raise ValueError("DAILY_EQUITY_SAMPLE_INSUFFICIENT")
+
+    observations = []
+
+    with localcontext() as ctx:
+        ctx.prec = 28
+        ctx.traps[Inexact] = False
+
+        for previous, current in zip(days, days[1:]):
+            if coverage is None and current - previous != timedelta(days=1):
+                raise ValueError("DAILY_EQUITY_CALENDAR_GAP")
+
+            _, opening = daily[previous]
+            at, closing = daily[current]
+
+            change = closing - opening
+            daily_return = change / opening
+
+            observations.append({
+                "utc_day": current.isoformat(),
+                "timestamp": at.isoformat(),
+                "previous_equity": opening,
+                "closing_equity": closing,
+                "net_equity_change": change,
+                "net_return": daily_return,
+                "cash_no_trade_return": Decimal("0"),
+            })
+
+    return {
+        "status": "PRELIMINARY",
+        "basis": "OBSERVED_UTC_DAILY_LAST_EQUITY",
+        "session_completeness_verified": False,
+        "schedule_coverage": coverage,
+        "initial_observed_equity": daily[days[0]][1],
+        "final_observed_equity": daily[days[-1]][1],
+        "observations": observations,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
+
+
+def assess_expected_equity_coverage(equity_curve, expected_timestamps):
+    """Compare observed marks against an explicit expected schedule."""
+    from datetime import datetime, timezone
+
+    def normalize(value):
+        if not isinstance(value, str):
+            raise ValueError("INVALID_COVERAGE_TIMESTAMP")
+        at = datetime.fromisoformat(value)
+        if at.utcoffset() is None:
+            raise ValueError("COVERAGE_TIMEZONE_REQUIRED")
+        return at.astimezone(timezone.utc)
+
+    if not isinstance(expected_timestamps, (list, tuple)) or not expected_timestamps:
+        raise ValueError("EXPECTED_SCHEDULE_REQUIRED")
+
+    expected = [normalize(value) for value in expected_timestamps]
+
+    if expected != sorted(set(expected)):
+        raise ValueError("EXPECTED_SCHEDULE_INVALID")
+
+    if not isinstance(equity_curve, list) or not equity_curve:
+        raise ValueError("EQUITY_COVERAGE_REQUIRED")
+
+    observed = [normalize(row["timestamp"]) for row in equity_curve]
+
+    if observed != sorted(observed):
+        raise ValueError("OBSERVED_COVERAGE_ORDER_INVALID")
+
+    expected_set = set(expected)
+    observed_set = set(observed)
+    missing = sorted(expected_set - observed_set)
+    unexpected = sorted(observed_set - expected_set)
+
+    return {
+        "status": "INCOMPLETE" if missing or unexpected else "MATCHED",
+        "expected_count": len(expected_set),
+        "observed_count": len(observed_set),
+        "missing_timestamps": [at.isoformat() for at in missing],
+        "unexpected_timestamps": [at.isoformat() for at in unexpected],
+        "schedule_authenticated": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
+
+
+def build_preliminary_cash_paired_window(
+    *, window_id, equity_curve, expected_timestamps
+):
+    """Build paired observations without authenticating historical evidence."""
+    _required_id(window_id, "window_id")
+
+    terminal = {
+        "BAR_CLOSE", "TRADE_CLOSE", "POSITION_OPEN"
+    }
+    boundary = {
+        "BACKTEST_START", "WINDOW_START", "UTC_DAY_OPEN"
+    }
+
+    result = calculate_observed_daily_net_returns(
+        equity_curve, expected_timestamps=expected_timestamps
+    )
+
+    marks = []
+    previous_count = 0
+
+    for row in equity_curve:
+        kind = row.get("observation")
+        count = row.get("closed_trade_count")
+
+        if kind not in terminal | boundary:
+            raise ValueError("PAIRED_MARK_KIND_INVALID")
+
+        if type(count) is not int or count < previous_count:
+            raise ValueError("PAIRED_TRADE_COUNT_INVALID")
+
+        previous_count = count
+
+        if kind in terminal:
+            marks.append(dict(row))
+
+    timestamps = [
+        _utc_timestamp(row["timestamp"], "terminal timestamp")
+        for row in marks
+    ]
+
+    if len(timestamps) != len(set(timestamps)):
+        raise ValueError("PAIRED_TERMINAL_TIMESTAMP_DUPLICATE")
+
+    for index, row in enumerate(marks):
+        row["sequence"] = index
+
+    result = calculate_observed_daily_net_returns(
+        marks, expected_timestamps=expected_timestamps
+    )
+
+    observations = [
+        {
+            "observation_id": f"{window_id}-{item['utc_day']}",
+            "timestamp": item["timestamp"],
+            "candidate_value": _decimal_text(item["net_return"]),
+            "baseline_value": "0",
+        }
+        for item in result["observations"]
+    ]
+
+    return {
+        "window_id": window_id,
+        "trade_count": previous_count,
+        "observations": observations,
+    }
+
+
+def build_synthetic_cash_paired_sample(
+    policy, *, candidate_id, windows
+):
+    """Assemble synthetic research windows; never authenticate evidence."""
+    if not isinstance(policy, ScientificValidationPolicy):
+        raise ValueError("PAIRED_POLICY_INVALID")
+
+    if policy.baseline_id != "CASH_NO_TRADE":
+        raise ValueError("PAIRED_BASELINE_INVALID")
+
+    _required_id(candidate_id, "candidate_id")
+
+    if not isinstance(windows, list) or not windows:
+        raise ValueError("PAIRED_WINDOWS_REQUIRED")
+
+    paired = []
+    previous_end = None
+    previous_equity = None
+
+    for window in windows:
+        curve = window["equity_curve"]
+        if not isinstance(curve, list) or not curve:
+            raise ValueError("PAIRED_CURVE_REQUIRED")
+
+        start = _utc_timestamp(curve[0]["timestamp"], "start")
+        end = _utc_timestamp(curve[-1]["timestamp"], "end")
+
+        if previous_end is not None:
+            if start <= previous_end:
+                raise ValueError("PAIRED_WINDOW_OVERLAP")
+            if curve[0]["equity"] != previous_equity:
+                raise ValueError("PAIRED_CAPITAL_DISCONTINUITY")
+
+        paired.append(build_preliminary_cash_paired_window(
+            window_id=window["window_id"],
+            equity_curve=curve,
+            expected_timestamps=window["expected_timestamps"],
+        ))
+
+        previous_end = end
+        previous_equity = curve[-1]["equity"]
+
+    sample = {
+        "policy_fingerprint": policy.fingerprint,
+        "profile_id": policy.profile_id,
+        "baseline_id": policy.baseline_id,
+        "candidate_id": candidate_id,
+        "statistic_id": STATISTIC_ID,
+        "metric_id": "daily_net_return",
+        "measurement_unit": "decimal_return",
+        "observation_unit": "observed_utc_session_interval",
+        "evidence_origin": "SYNTHETIC",
+        "windows": paired,
+    }
+
+    _normalize_sample(policy, sample, candidate_id)
+    return sample
+
+
+def reconcile_paired_walk_forward_window(
+    *, window, expected_timestamps
+):
+    """Build preliminary paired observations from reconciled accounting."""
+    from Core.strategy_validator import StrategyValidator
+
+    result = window["result"]
+    cycle = window["cycle"]
+
+    if type(cycle) is not int or cycle < 1:
+        raise ValueError("PAIRED_CYCLE_INVALID")
+
+    if window.get("integrity_valid") is not True:
+        raise ValueError("PAIRED_WINDOW_NOT_VALIDATED")
+
+    validator = StrategyValidator(approved_policy=None)
+    integrity = validator.verify_quantitative_integrity(result)
+
+    if integrity.get("valid") is not True:
+        raise ValueError("PAIRED_ECONOMIC_INTEGRITY_FAILED")
+
+    economics = result["economic_validation"]
+    if economics["status"] != "VALIDATED":
+        raise ValueError("PAIRED_ECONOMICS_NOT_VALIDATED")
+
+    if validator.reconcile_mark_to_market(result) is None:
+        raise ValueError("PAIRED_EQUITY_RECONCILIATION_FAILED")
+
+    curve = result["mark_to_market"]["equity_curve"]
+    ledger = economics["cost_ledger"]
+
+    if curve[0]["equity"] != window["initial_capital"]:
+        raise ValueError("PAIRED_INITIAL_CAPITAL_MISMATCH")
+
+    if curve[-1]["equity"] != result["monetary_balance"]:
+        raise ValueError("PAIRED_FINAL_CAPITAL_MISMATCH")
+
+    paired = build_preliminary_cash_paired_window(
+        window_id=f"window-{cycle}",
+        equity_curve=curve,
+        expected_timestamps=expected_timestamps,
+    )
+
+    if paired["trade_count"] != len(ledger):
+        raise ValueError("PAIRED_LEDGER_COUNT_MISMATCH")
+
+    return {
+        "status": "PRELIMINARY",
+        "window": paired,
+        "economic_integrity_verified": True,
+        "ledger_trade_count": len(ledger),
+        "schedule_authenticated": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
+
+
+def reconcile_paired_walk_forward_report(
+    *, report, expected_schedules
+):
+    """Reconcile preliminary observations across economic windows."""
+    from Core.strategy_evaluation_protocol import (
+        aggregate_walk_forward,
+    )
+
+    aggregate = aggregate_walk_forward(report)
+
+    if aggregate is None:
+        raise ValueError("PAIRED_REPORT_INTEGRITY_FAILED")
+
+    windows = report["windows"]
+    cycles = tuple(range(1, len(windows) + 1))
+
+    if not isinstance(expected_schedules, dict):
+        raise ValueError("PAIRED_SCHEDULES_REQUIRED")
+
+    if any(type(key) is not int for key in expected_schedules):
+        raise ValueError("PAIRED_SCHEDULE_KEY_INVALID")
+
+    if set(expected_schedules) != set(cycles):
+        raise ValueError("PAIRED_SCHEDULE_WINDOWS_MISMATCH")
+
+    paired = []
+    total = 0
+
+    for cycle, window in zip(cycles, windows):
+        if window["cycle"] != cycle:
+            raise ValueError("PAIRED_CYCLE_ORDER_INVALID")
+
+        reconciled = reconcile_paired_walk_forward_window(
+            window=window,
+            expected_timestamps=expected_schedules[cycle],
+        )
+
+        paired.append(reconciled["window"])
+        total += reconciled["ledger_trade_count"]
+
+    if total != aggregate["total_trades"]:
+        raise ValueError("PAIRED_TOTAL_TRADE_MISMATCH")
+
+    return {
+        "status": "PRELIMINARY",
+        "windows": paired,
+        "total_trade_count": total,
+        "observation_count": sum(
+            len(window["observations"]) for window in paired
+        ),
+        "initial_capital": report["initial_capital"],
+        "final_capital": report["final_capital"],
+        "economic_integrity_verified": True,
+        "schedule_authenticated": False,
+        "interwindow_return_coverage_verified": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
+
+
+def reconcile_window_initial_return(
+    *, window, expected_timestamps
+):
+    """Recover the initial observed interval without claiming a full day."""
+    from decimal import Decimal, localcontext, Inexact
+
+    reconciled = reconcile_paired_walk_forward_window(
+        window=window,
+        expected_timestamps=expected_timestamps,
+    )
+
+    curve = window["result"]["mark_to_market"]["equity_curve"]
+
+    terminal = {
+        "BAR_CLOSE", "TRADE_CLOSE", "POSITION_OPEN"
+    }
+
+    marks = [
+        dict(row) for row in curve
+        if row["observation"] in terminal
+    ]
+
+    for index, row in enumerate(marks):
+        row["sequence"] = index
+
+    daily = calculate_observed_daily_net_returns(
+        marks,
+        expected_timestamps=expected_timestamps,
+    )
+
+    initial = window["initial_capital"]
+    first_close = daily["initial_observed_equity"]
+    final = daily["final_observed_equity"]
+
+    with localcontext() as ctx:
+        ctx.prec = 64
+        ctx.traps[Inexact] = True
+
+        initial_change = first_close - initial
+
+        subsequent_change = sum(
+            (
+                item["closing_equity"]
+                - item["previous_equity"]
+                for item in daily["observations"]
+            ),
+            Decimal("0"),
+        )
+
+        total_change = final - initial
+
+        if initial_change + subsequent_change != total_change:
+            raise ValueError("PAIRED_RETURN_RECONCILIATION_FAILED")
+
+    with localcontext() as ctx:
+        ctx.prec = 28
+        ctx.traps[Inexact] = False
+        initial_return = initial_change / initial
+
+    return {
+        "status": "PRELIMINARY",
+        "window_id": reconciled["window"]["window_id"],
+        "initial_capital": initial,
+        "first_observed_close": first_close,
+        "final_capital": final,
+        "initial_interval_net_change": initial_change,
+        "initial_interval_net_return": initial_return,
+        "subsequent_net_change": subsequent_change,
+        "total_net_change": total_change,
+        "monetary_change_reconciled": True,
+        "initial_interval_full_day_verified": False,
+        "statistical_inclusion_authorized": False,
+        "schedule_authenticated": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
+
+
+def reconcile_walk_forward_return_coverage(
+    *, report, expected_schedules
+):
+    """Reconcile monetary changes without authenticating session coverage."""
+    from decimal import Decimal, localcontext, Inexact
+
+    paired = reconcile_paired_walk_forward_report(
+        report=report,
+        expected_schedules=expected_schedules,
+    )
+
+    recovered = [
+        reconcile_window_initial_return(
+            window=window,
+            expected_timestamps=expected_schedules[window["cycle"]],
+        )
+        for window in report["windows"]
+    ]
+
+    with localcontext() as ctx:
+        ctx.prec = 64
+        ctx.traps[Inexact] = True
+
+        previous = paired["initial_capital"]
+
+        for item in recovered:
+            if item["initial_capital"] != previous:
+                raise ValueError("RETURN_CAPITAL_DISCONTINUITY")
+
+            previous = item["final_capital"]
+
+        if previous != paired["final_capital"]:
+            raise ValueError("RETURN_FINAL_CAPITAL_MISMATCH")
+
+        initial_change = sum(
+            (item["initial_interval_net_change"] for item in recovered),
+            Decimal("0"),
+        )
+
+        subsequent_change = sum(
+            (item["subsequent_net_change"] for item in recovered),
+            Decimal("0"),
+        )
+
+        total_change = (
+            paired["final_capital"] - paired["initial_capital"]
+        )
+
+        if initial_change + subsequent_change != total_change:
+            raise ValueError("RETURN_TOTAL_CHANGE_MISMATCH")
+
+    return {
+        "status": "PRELIMINARY",
+        "paired_report": paired,
+        "window_reconciliations": recovered,
+        "window_count": len(recovered),
+        "total_trade_count": paired["total_trade_count"],
+        "initial_intervals_net_change": initial_change,
+        "subsequent_intervals_net_change": subsequent_change,
+        "total_net_change": total_change,
+        "monetary_change_reconciled": True,
+        "initial_intervals_full_day_verified": False,
+        "interwindow_return_coverage_verified": False,
+        "statistical_inclusion_authorized": False,
+        "schedule_authenticated": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
