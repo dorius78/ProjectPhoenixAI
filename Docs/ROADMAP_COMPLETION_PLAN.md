@@ -1739,3 +1739,23 @@ Technical completion does not imply operational approval.
 - Release authorized: FALSE.
 - Existing roadmap preserved.
 - Git consolidation pending B44C3.
+
+### V10.5 B45 - Progress checkpoint 2026-12-03
+
+Existing roadmap and approved scientific policy decisions preserved.
+
+Historical economic evidence infrastructure advanced through B45C7:
+local journal reconciliation, transactional consistency,
+historical signature verification, declared scope and key pinning,
+and preliminary integrated assessment.
+
+Focused regression: 128 passed.
+
+Remaining requirements:
+- Independent source and scope authority.
+- Trusted signing time.
+- Independent evidence custody.
+- Authenticated scientific validation integration.
+- Full offline regression before release assessment.
+
+No policy activation or trading authorization.

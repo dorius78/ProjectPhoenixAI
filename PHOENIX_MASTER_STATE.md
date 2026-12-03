@@ -4250,3 +4250,35 @@ Do not duplicate existing modules or activate the policy.
 - Release authorized: FALSE.
 - Existing roadmap preserved.
 - Git consolidation pending B44C3.
+
+### V10.5 B45 - Historical economic evidence checkpoint
+
+Date: 2026-12-03
+Checkpoint: B45C7 INTEGRATED REGRESSION PASS.
+
+Completed:
+- Historical review and local journal approval reconciliation.
+- Approval report content, chronology and period binding.
+- Consistent SQLite read snapshots.
+- Atomic journal chain-head comparison before event insertion.
+- Historical Ed25519 signature verification.
+- Declared broker, server, account, instrument and period binding.
+- Declared public key fingerprint pinning.
+- Integrated signature and journal assessment with SHA256 digest.
+
+Focused regression: 128 passed, zero failed.
+Previous full offline regression: 2533 passed at B44.
+Full B45 regression has not been performed.
+
+The integrated assessment remains preliminary.
+Independent source authority, trusted signing time and
+independent custody remain pending.
+Scientific validation integration remains pending.
+
+MODEL ELIGIBLE: FALSE.
+POLICY ACTIVATION: NOT PERFORMED.
+RELEASE AUTHORIZED: FALSE.
+TRADING AUTHORIZATION: NOT GRANTED.
+
+Resume from B45C7 after consolidation.
+Do not repeat completed development or introduce a new roadmap.

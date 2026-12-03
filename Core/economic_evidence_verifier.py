@@ -681,3 +681,740 @@ class EconomicEvidenceVerifier:
                 if expected_hash != record.record_sha256.lower():
                     errors.append("record hash does not match the stored record contents")
         return errors
+def _assess_journal_bound_historical_review_snapshot(
+    records, *, journal, reviewed_at_utc,
+    target_period, checklists
+):
+    """Reconcile historical review with the local audit journal.
+
+    Local journal integrity is not independent source authentication.
+    This function never promotes evidence or authorizes execution.
+    """
+    from Database.economic_evidence_audit_journal import (
+        EconomicEvidenceAuditJournal,
+    )
+
+    if not isinstance(journal, EconomicEvidenceAuditJournal):
+        raise ValueError("HISTORICAL_JOURNAL_INVALID")
+
+    if target_period is None:
+        raise ValueError("HISTORICAL_TARGET_PERIOD_REQUIRED")
+
+    reviewed_at = _as_utc(reviewed_at_utc, "reviewed_at_utc")
+    rows = tuple(records)
+
+    if not rows:
+        raise ValueError("HISTORICAL_RECORDS_REQUIRED")
+
+    integrity = journal.verify_integrity()
+    if integrity.get("valid") is not True:
+        raise ValueError("HISTORICAL_JOURNAL_INTEGRITY_FAILED")
+
+    report = EconomicEvidenceVerifier().validate(
+        rows,
+        reviewed_at_utc=reviewed_at,
+        target_period=target_period,
+        checklists=checklists,
+    )
+
+    import json
+
+    journal_reports = {
+        item["report_id"]: item
+        for item in journal.list_reports()
+    }
+
+    results = []
+
+    for record, review in zip(rows, report.results, strict=True):
+        if (
+            review.workflow_state != "HISTORICAL_APPROVED"
+            or review.target_period_coverage != "COVERED"
+        ):
+            raise ValueError("HISTORICAL_REVIEW_NOT_APPROVED")
+
+        audit = journal.audit_evidence(
+            record.evidence_id, record.record_sha256
+        )
+
+        if audit["consistency_issues"]:
+            raise ValueError("HISTORICAL_JOURNAL_INCONSISTENT")
+
+        decisions = audit["decision_sequence"]
+
+        if any(item in {"REJECT", "REVOKE"} for item in decisions):
+            raise ValueError("HISTORICAL_EVIDENCE_REJECTED_OR_REVOKED")
+
+        approvals = [
+            event for event in audit["events"]
+            if event["decision_type"] == "APPROVE"
+        ]
+
+        if len(approvals) != 1:
+            raise ValueError("HISTORICAL_JOURNAL_APPROVAL_REQUIRED")
+
+        approval = approvals[0]
+        checklist = checklists[record.record_sha256]
+
+        if any(
+            _as_utc(event["decision_at_utc"], "decision_at_utc")
+            > reviewed_at
+            for event in audit["events"]
+        ):
+            raise ValueError("HISTORICAL_JOURNAL_FUTURE_EVENT")
+
+        if (
+            approval["formal_verification_result"]
+            != "HISTORICAL_APPROVED"
+            or approval["reviewer_id"] != checklist.approved_by
+            or approval["document_reference"]
+            != checklist.approval_reference
+            or _as_utc(
+                approval["decision_at_utc"], "decision_at_utc"
+            ) != _as_utc(
+                checklist.approved_at_utc, "approved_at_utc"
+            )
+        ):
+            raise ValueError("HISTORICAL_JOURNAL_APPROVAL_MISMATCH")
+
+        stored_report = journal_reports.get(
+            approval["report_id"]
+        )
+
+        if (
+            stored_report is None
+            or stored_report["report_sha256"]
+            != approval["report_sha256"]
+        ):
+            raise ValueError("HISTORICAL_APPROVAL_REPORT_MISSING")
+
+        payload = json.loads(stored_report["payload_json"])
+
+        if (
+            payload.get("protocol")
+            != "ECONOMIC_EVIDENCE_VERIFICATION_V1"
+            or payload.get("model_eligible") is not False
+        ):
+            raise ValueError("HISTORICAL_APPROVAL_REPORT_INVALID")
+
+        period = payload.get("target_period")
+
+        if not isinstance(period, list) or len(period) != 2:
+            raise ValueError("HISTORICAL_APPROVAL_PERIOD_INVALID")
+
+        approved_period = tuple(
+            _as_utc(value, "approval_period")
+            for value in period
+        )
+
+        if (
+            approved_period[0] >= approved_period[1]
+            or approved_period[0] > report.target_period[0]
+            or approved_period[1] < report.target_period[1]
+        ):
+            raise ValueError("HISTORICAL_APPROVAL_PERIOD_NOT_COVERED")
+
+        approved_at = _as_utc(
+            approval["decision_at_utc"], "approval_decision_at"
+        )
+
+        report_reviewed_at = _as_utc(
+            payload.get("reviewed_at_utc"), "approval_report_reviewed_at"
+        )
+
+        recorded_at = _as_utc(
+            stored_report["recorded_at_utc"], "approval_report_recorded_at"
+        )
+
+        if not (
+            report_reviewed_at <= recorded_at <= approved_at
+        ):
+            raise ValueError("HISTORICAL_APPROVAL_REPORT_CHRONOLOGY")
+
+        matching = [
+            item for item in payload["results"]
+            if item.get("evidence_id") == record.evidence_id
+            and item.get("record_sha256") == record.record_sha256
+        ]
+
+        if len(matching) != 1:
+            raise ValueError("HISTORICAL_APPROVAL_REPORT_AMBIGUOUS")
+
+        reconstructed = EconomicEvidenceVerifier().validate(
+            [record],
+            reviewed_at_utc=report_reviewed_at,
+            target_period=approved_period,
+            checklists={record.record_sha256: checklist},
+        ).to_dict()
+
+        if matching[0] != reconstructed["results"][0]:
+            raise ValueError("HISTORICAL_APPROVAL_REPORT_CONTENT_MISMATCH")
+
+        results.append({
+            "evidence_id": record.evidence_id,
+            "record_sha256": record.record_sha256,
+            "approval_event_sha256": approval["event_sha256"],
+            "approval_report_sha256": approval["report_sha256"],
+            "workflow_state": review.workflow_state,
+            "target_period_coverage": review.target_period_coverage,
+        })
+
+    if journal.verify_integrity() != integrity:
+        raise ValueError("HISTORICAL_JOURNAL_CHANGED")
+
+    return {
+        "protocol": "PHX_HISTORICAL_JOURNAL_REVIEW_V1",
+        "status": "PRELIMINARY",
+        "target_period": tuple(
+            value.isoformat() for value in report.target_period
+        ),
+        "records": tuple(results),
+        "journal_integrity_verified": True,
+        "journal_approval_reconciled": True,
+        "approval_report_content_reconciled": True,
+        "journal_read_snapshot_verified": True,
+        "source_authenticated": False,
+        "independent_custody_verified": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+    }
+
+def assess_journal_bound_historical_review(
+    records, *, journal, reviewed_at_utc,
+    target_period, checklists
+):
+    """Assess local historical approvals in one SQLite read snapshot.
+
+    This does not authenticate external sources or independent custody.
+    """
+    from Database.economic_evidence_audit_journal import (
+        EconomicEvidenceAuditJournal,
+    )
+
+    if not isinstance(journal, EconomicEvidenceAuditJournal):
+        raise ValueError("HISTORICAL_JOURNAL_INVALID")
+
+    connection = journal.connection
+
+    if connection.in_transaction:
+        raise ValueError("HISTORICAL_JOURNAL_TRANSACTION_ACTIVE")
+
+    connection.execute("BEGIN")
+
+    try:
+        return _assess_journal_bound_historical_review_snapshot(
+            records,
+            journal=journal,
+            reviewed_at_utc=reviewed_at_utc,
+            target_period=target_period,
+            checklists=checklists,
+        )
+    finally:
+        connection.rollback()
+
+def canonical_historical_economic_payload(
+    record, *, broker_id, server_id, account_profile_id,
+    key_id, signed_at_utc, original_content
+):
+    """Bind historical economic claims to original content and scope."""
+    import hashlib
+    import json
+
+    if type(record) is not EconomicEvidenceRecord:
+        raise ValueError("HISTORICAL_SIGNATURE_RECORD_INVALID")
+
+    if EconomicEvidenceVerifier._structural_errors(record):
+        raise ValueError("HISTORICAL_SIGNATURE_RECORD_INVALID")
+
+    if record.evidence_scope != "HISTORICAL":
+        raise ValueError("HISTORICAL_SIGNATURE_SCOPE_INVALID")
+
+    identities = {
+        "broker_id": broker_id,
+        "server_id": server_id,
+        "account_profile_id": account_profile_id,
+        "key_id": key_id,
+        "source_id": record.source,
+    }
+
+    for value in identities.values():
+        if (
+            type(value) is not str
+            or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,256}", value)
+        ):
+            raise ValueError("HISTORICAL_SIGNATURE_IDENTITY_INVALID")
+
+    if type(original_content) is not bytes or not original_content:
+        raise ValueError("HISTORICAL_ORIGINAL_CONTENT_REQUIRED")
+
+    content_digest = hashlib.sha256(original_content).hexdigest()
+
+    if (
+        not record.original_content_sha256
+        or record.original_content_sha256.lower() != content_digest
+    ):
+        raise ValueError("HISTORICAL_ORIGINAL_CONTENT_MISMATCH")
+
+    signed_at = _as_utc(signed_at_utc, "signed_at_utc")
+
+    payload = {
+        "protocol": "PHX_HISTORICAL_ECONOMIC_SIGNATURE_V1",
+        "purpose": "HISTORICAL_ECONOMIC_EVIDENCE",
+        **identities,
+        "schema_version": record.schema_version,
+        "canonical_symbol": record.canonical_symbol,
+        "broker_symbol": record.broker_symbol,
+        "evidence_scope": record.evidence_scope,
+        "evidence_type": record.evidence_type,
+        "value": record.value,
+        "unit": record.unit,
+        "currency": record.currency,
+        "source_reference": record.source_reference,
+        "original_content_sha256": content_digest,
+        "valid_from_utc": _as_utc(
+            record.valid_from_utc, "valid_from_utc"
+        ).isoformat(timespec="microseconds"),
+        "valid_until_utc": _as_utc(
+            record.valid_until_utc, "valid_until_utc"
+        ).isoformat(timespec="microseconds"),
+        "signed_at_utc": signed_at.isoformat(
+            timespec="microseconds"
+        ),
+        "timeframe": record.timeframe,
+        "from_currency": record.from_currency,
+        "to_currency": record.to_currency,
+    }
+
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+def assess_historical_economic_signature(
+    record, *, registry, broker_id, server_id,
+    account_profile_id, key_id, signed_at_utc,
+    assessed_at_utc, original_content, signature
+):
+    """Verify a historical signature against a declared registry key.
+
+    This does not establish independent source authority,
+    trusted signing time, or independent evidence custody.
+    """
+    import hashlib
+
+    from cryptography.exceptions import (
+        InvalidSignature,
+        UnsupportedAlgorithm,
+    )
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PublicKey,
+    )
+    from Core.mt5_broker_trust_registry import (
+        BrokerTrustRegistry,
+        TrustStatus,
+    )
+
+    if type(registry) is not BrokerTrustRegistry:
+        raise ValueError("HISTORICAL_SIGNATURE_REGISTRY_INVALID")
+
+    if type(signature) is not bytes or len(signature) != 64:
+        raise ValueError("HISTORICAL_SIGNATURE_FORMAT_INVALID")
+
+    payload = canonical_historical_economic_payload(
+        record,
+        broker_id=broker_id,
+        server_id=server_id,
+        account_profile_id=account_profile_id,
+        key_id=key_id,
+        signed_at_utc=signed_at_utc,
+        original_content=original_content,
+    )
+
+    signed_at = _as_utc(signed_at_utc, "signed_at_utc")
+    assessed_at = _as_utc(assessed_at_utc, "assessed_at_utc")
+    acquired_at = _as_utc(record.acquired_at_utc, "acquired_at_utc")
+
+    if not signed_at <= acquired_at <= assessed_at:
+        raise ValueError("HISTORICAL_SIGNATURE_CHRONOLOGY_INVALID")
+
+    trust = registry.resolve(
+        source_id=record.source,
+        key_id=key_id,
+        server_id=server_id,
+        now=signed_at,
+    )
+
+    if trust.status is not TrustStatus.DECLARED_KEY_MATCH:
+        raise ValueError(trust.reason)
+
+    key = trust.record
+
+    if key is None:
+        raise ValueError("HISTORICAL_SIGNATURE_KEY_MISSING")
+
+    try:
+        public_key = Ed25519PublicKey.from_public_bytes(
+            key.public_key_bytes
+        )
+        public_key.verify(signature, payload)
+    except InvalidSignature as error:
+        raise ValueError(
+            "HISTORICAL_SIGNATURE_VERIFICATION_FAILED"
+        ) from error
+    except (ValueError, TypeError, UnsupportedAlgorithm) as error:
+        raise ValueError(
+            "HISTORICAL_CRYPTOGRAPHIC_VERIFICATION_ERROR"
+        ) from error
+
+    return {
+        "protocol": "PHX_HISTORICAL_ECONOMIC_SIGNATURE_V1",
+        "status": "DECLARED_KEY_SIGNATURE_VALID",
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+        "source_id": record.source,
+        "broker_id": broker_id,
+        "server_id": server_id,
+        "account_profile_id": account_profile_id,
+        "key_id": key_id,
+        "key_fingerprint": key.fingerprint,
+        "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        "signature_sha256": hashlib.sha256(signature).hexdigest(),
+        "original_content_sha256": hashlib.sha256(
+            original_content
+        ).hexdigest(),
+        "signed_at_utc": signed_at.isoformat(),
+        "assessed_at_utc": assessed_at.isoformat(),
+        "original_content_hash_verified": True,
+        "declared_key_signature_verified": True,
+        "trusted_signing_time_verified": False,
+        "source_authority_verified": False,
+        "source_authenticated": False,
+        "independent_custody_verified": False,
+        "journal_approval_reconciled": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+@dataclass(frozen=True, slots=True)
+class HistoricalEconomicExpectedScope:
+    """Caller-declared research scope, not an authority certificate."""
+
+    source_id: str
+    broker_id: str
+    server_id: str
+    account_profile_id: str
+    canonical_symbol: str
+    broker_symbol: str
+    evidence_type: str
+    key_id: str
+    key_fingerprint: str
+    target_start_utc: datetime
+    target_end_utc: datetime
+
+
+def assess_scope_bound_historical_signature(
+    record, *, expected_scope, registry,
+    broker_id, server_id, account_profile_id,
+    key_id, signed_at_utc, assessed_at_utc,
+    original_content, signature
+):
+    """Bind a verified signature to a separately declared scope.
+
+    Scope matching and key pinning do not establish independent
+    authority, trusted signing time, or independent custody.
+    """
+    import hmac
+
+    if type(expected_scope) is not HistoricalEconomicExpectedScope:
+        raise ValueError("HISTORICAL_EXPECTED_SCOPE_INVALID")
+
+    if type(record) is not EconomicEvidenceRecord:
+        raise ValueError("HISTORICAL_SIGNATURE_RECORD_INVALID")
+
+    if EconomicEvidenceVerifier._structural_errors(record):
+        raise ValueError("HISTORICAL_SIGNATURE_RECORD_INVALID")
+
+    expected = expected_scope
+
+    for value in (
+        expected.source_id,
+        expected.broker_id,
+        expected.server_id,
+        expected.account_profile_id,
+        expected.canonical_symbol,
+        expected.broker_symbol,
+        expected.evidence_type,
+        expected.key_id,
+    ):
+        if (
+            type(value) is not str
+            or not re.fullmatch(r"[A-Za-z0-9_.:@-]{1,256}", value)
+        ):
+            raise ValueError("HISTORICAL_EXPECTED_IDENTITY_INVALID")
+
+    if (
+        type(expected.key_fingerprint) is not str
+        or not re.fullmatch(
+            r"[0-9a-f]{64}", expected.key_fingerprint
+        )
+    ):
+        raise ValueError("HISTORICAL_EXPECTED_KEY_PIN_INVALID")
+
+    bindings = (
+        ("SOURCE", record.source, expected.source_id),
+        ("BROKER", broker_id, expected.broker_id),
+        ("SERVER", server_id, expected.server_id),
+        (
+            "ACCOUNT_PROFILE",
+            account_profile_id,
+            expected.account_profile_id,
+        ),
+        (
+            "CANONICAL_SYMBOL",
+            record.canonical_symbol,
+            expected.canonical_symbol,
+        ),
+        (
+            "BROKER_SYMBOL",
+            record.broker_symbol,
+            expected.broker_symbol,
+        ),
+        (
+            "EVIDENCE_TYPE",
+            record.evidence_type,
+            expected.evidence_type,
+        ),
+        ("KEY_ID", key_id, expected.key_id),
+    )
+
+    for label, actual, required in bindings:
+        if type(actual) is not str or actual != required:
+            raise ValueError(
+                f"HISTORICAL_EXPECTED_{label}_MISMATCH"
+            )
+
+    start = _as_utc(
+        expected.target_start_utc, "target_start_utc"
+    )
+
+    end = _as_utc(
+        expected.target_end_utc, "target_end_utc"
+    )
+
+    assessed_at = _as_utc(
+        assessed_at_utc, "assessed_at_utc"
+    )
+
+    if start >= end:
+        raise ValueError("HISTORICAL_EXPECTED_PERIOD_INVALID")
+
+    if end > assessed_at:
+        raise ValueError("HISTORICAL_EXPECTED_PERIOD_IN_FUTURE")
+
+    valid_from = _as_utc(
+        record.valid_from_utc, "valid_from_utc"
+    )
+
+    valid_until = _as_utc(
+        record.valid_until_utc, "valid_until_utc"
+    )
+
+    if not valid_from <= start < end <= valid_until:
+        raise ValueError("HISTORICAL_EXPECTED_PERIOD_NOT_COVERED")
+
+    result = assess_historical_economic_signature(
+        record,
+        registry=registry,
+        broker_id=broker_id,
+        server_id=server_id,
+        account_profile_id=account_profile_id,
+        key_id=key_id,
+        signed_at_utc=signed_at_utc,
+        assessed_at_utc=assessed_at_utc,
+        original_content=original_content,
+        signature=signature,
+    )
+
+    if not hmac.compare_digest(
+        result["key_fingerprint"],
+        expected.key_fingerprint,
+    ):
+        raise ValueError("HISTORICAL_EXPECTED_KEY_PIN_MISMATCH")
+
+    return {
+        **result,
+        "scope_protocol": "PHX_HISTORICAL_EXPECTED_SCOPE_V1",
+        "status": "DECLARED_SCOPE_SIGNATURE_VALID",
+        "canonical_symbol": record.canonical_symbol,
+        "broker_symbol": record.broker_symbol,
+        "evidence_type": record.evidence_type,
+        "target_period": (
+            start.isoformat(),
+            end.isoformat(),
+        ),
+        "declared_scope_matched": True,
+        "declared_key_pin_matched": True,
+        "target_period_covered": True,
+        "independent_scope_authority_verified": False,
+        "independent_key_pin_verified": False,
+        "source_authority_verified": False,
+        "source_authenticated": False,
+        "trusted_signing_time_verified": False,
+        "independent_custody_verified": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+def assess_integrated_historical_economic_evidence(
+    record, *, expected_scope, registry, journal,
+    checklists, broker_id, server_id, account_profile_id,
+    key_id, signed_at_utc, assessed_at_utc,
+    original_content, signature
+):
+    """Combine declared signature scope and local journal approval.
+
+    This is a preliminary assessment. It does not establish
+    independent source authority, trusted signing time,
+    independent custody, or authorization for model use.
+    """
+    import hashlib
+    import json
+
+    signature_result = assess_scope_bound_historical_signature(
+        record,
+        expected_scope=expected_scope,
+        registry=registry,
+        broker_id=broker_id,
+        server_id=server_id,
+        account_profile_id=account_profile_id,
+        key_id=key_id,
+        signed_at_utc=signed_at_utc,
+        assessed_at_utc=assessed_at_utc,
+        original_content=original_content,
+        signature=signature,
+    )
+
+    target_start = _as_utc(
+        expected_scope.target_start_utc,
+        "target_start_utc",
+    )
+
+    target_end = _as_utc(
+        expected_scope.target_end_utc,
+        "target_end_utc",
+    )
+
+    assessed_at = _as_utc(
+        assessed_at_utc,
+        "assessed_at_utc",
+    )
+
+    journal_result = assess_journal_bound_historical_review(
+        [record],
+        journal=journal,
+        reviewed_at_utc=assessed_at,
+        target_period=(target_start, target_end),
+        checklists=checklists,
+    )
+
+    if journal_result.get("journal_integrity_verified") is not True:
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_JOURNAL_INTEGRITY_REQUIRED"
+        )
+
+    if journal_result.get("journal_read_snapshot_verified") is not True:
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_JOURNAL_SNAPSHOT_REQUIRED"
+        )
+
+    if journal_result.get("approval_report_content_reconciled") is not True:
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_APPROVAL_REPORT_REQUIRED"
+        )
+
+    approved_records = journal_result.get("records")
+
+    if (
+        not isinstance(approved_records, (tuple, list))
+        or len(approved_records) != 1
+    ):
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_APPROVAL_AMBIGUOUS"
+        )
+
+    approval = approved_records[0]
+
+    if (
+        approval.get("evidence_id") != record.evidence_id
+        or approval.get("record_sha256") != record.record_sha256
+    ):
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_RECORD_MISMATCH"
+        )
+
+    if tuple(journal_result.get("target_period", ())) != (
+        target_start.isoformat(),
+        target_end.isoformat(),
+    ):
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_PERIOD_MISMATCH"
+        )
+
+    if signature_result.get("record_sha256") != record.record_sha256:
+        raise ValueError(
+            "HISTORICAL_INTEGRATED_SIGNATURE_RECORD_MISMATCH"
+        )
+
+    result = {
+        "protocol": "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V1",
+        "status": "PRELIMINARY_INTEGRATED_EVIDENCE",
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+        "target_period": (
+            target_start.isoformat(),
+            target_end.isoformat(),
+        ),
+        "assessed_at_utc": assessed_at.isoformat(),
+        "signature_assessment": signature_result,
+        "journal_assessment": journal_result,
+        "original_content_hash_verified": True,
+        "declared_key_signature_verified": True,
+        "declared_scope_matched": True,
+        "declared_key_pin_matched": True,
+        "target_period_covered": True,
+        "journal_approval_reconciled": True,
+        "journal_read_snapshot_verified": True,
+        "independent_scope_authority_verified": False,
+        "independent_key_pin_verified": False,
+        "source_authority_verified": False,
+        "source_authenticated": False,
+        "trusted_signing_time_verified": False,
+        "independent_custody_verified": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result

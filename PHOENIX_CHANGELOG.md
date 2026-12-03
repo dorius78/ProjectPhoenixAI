@@ -1138,3 +1138,18 @@ Previous manifests and evidence preserved.
 - Release authorized: FALSE.
 - Existing roadmap preserved.
 - Git consolidation pending B44C3.
+
+### V10.5 B45 - 2026-12-03
+
+- Added journal-bound historical economic evidence review.
+- Added approval report content and chronology reconciliation.
+- Added consistent journal read snapshots.
+- Hardened journal event insertion against stale chain heads.
+- Added historical Ed25519 signature verification.
+- Added declared historical scope and public key pinning.
+- Added integrated preliminary signature and journal assessment.
+- Added synthetic functional and concurrency regression tests.
+
+Focused regression: 128 passed, zero failed.
+Independent authentication and custody remain pending.
+No model promotion, policy activation or release authorization.

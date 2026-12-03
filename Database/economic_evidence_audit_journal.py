@@ -420,20 +420,24 @@ class EconomicEvidenceAuditJournal:
         event_hash = _sha256(_canonical_json(event_payload))
         try:
             with self.connection:
-                self.connection.execute(
+                inserted = self.connection.execute(
                     f"INSERT INTO {EVENTS_TABLE} "
                     "(event_id, evidence_id, evidence_sha256, report_id, report_sha256, "
                     "formal_verification_result, decision_type, reviewer_id, document_reference, "
                     "decision_at_utc, reason, protocol_version, decision_sha256, "
                     "previous_event_sha256, event_sha256) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
+                    f"WHERE (SELECT event_sha256 FROM {EVENTS_TABLE} WHERE evidence_id = ? "
+                    "ORDER BY sequence_id DESC LIMIT 1) IS ?",
                     (
                         event_id, evidence_id, evidence_hash, report_id, report_hash,
                         formal_verification_result, decision_type, reviewer_id,
                         document_reference, _iso_utc(decision_at), reason, protocol_version,
-                        decision_hash, previous_hash, event_hash,
+                        decision_hash, previous_hash, event_hash, evidence_id, previous_hash,
                     ),
                 )
+                if inserted.rowcount != 1:
+                    raise EconomicEvidenceAuditJournalError("event chain head changed before append")
         except sqlite3.IntegrityError as error:
             raise DuplicateAuditJournalRecordError(
                 "identical decision already exists or journal reference is invalid"

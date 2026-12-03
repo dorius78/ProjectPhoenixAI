@@ -1917,3 +1917,26 @@ Full regression: PENDING.
 - Release authorized: FALSE.
 - Existing roadmap preserved.
 - Git consolidation pending B44C3.
+
+### V10.5 B45 - Regression checkpoint 2026-12-03
+
+| Checkpoint | Result |
+|---|---|
+| B45B35 journal regression | 73 passed |
+| B45C3C cryptographic regression | 93 passed |
+| B45C5 declared scope regression | 118 passed |
+| B45C7 integrated regression | 128 passed |
+
+The counts are successive regression totals, not additive.
+B45C7: 128 passed in 120.85 seconds.
+Test exit code: 0.
+
+Tests use synthetic documents, keys and temporary databases.
+The previous full offline regression remains B44: 2533 passed.
+Full B45 regression: not performed.
+
+Evidence backup:
+C:/PhoenixAI_SafeBackups/V105_B45D1B_END_DAY_20261203_233029_7815905
+
+No MT5 connection tests or demo safety gate tests performed.
+No policy activation or release authorization.
