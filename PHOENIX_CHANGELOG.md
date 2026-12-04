@@ -1395,3 +1395,46 @@ No policy activation or trading release.
 - RELEASE AUTHORIZED: FALSE.
 - MT5 connection and DEMO safety gate tests excluded.
 - No trading activation authorized.
+
+
+## B45C25 CONSOLIDATION - 2026-12-04
+
+### Added
+
+- HistoricalAuthorityEndpointBinding.
+- assess_historical_authority_endpoint_binding.
+- acquire_bound_external_authority_provenance.
+- HistoricalAuthorityEndpointConfiguration.
+- canonical_authority_endpoint_configuration.
+- resolve_configured_authority_endpoint.
+- acquire_configured_external_authority_provenance.
+
+### Security and integrity
+
+- Authority-specific declared endpoint binding.
+- Provider, channel, key fingerprint and reference reconciliation.
+- Binding validity and chronology checks.
+- Full recomputation of bound provenance assessments.
+- Canonical configuration digest verification.
+- Duplicate binding identifier and route rejection.
+- Pre-acquisition and post-acquisition configuration validation.
+- Preliminary configured acquisition evidence digest.
+
+### Validation
+
+- B45C25B: 20 focused tests passed.
+- B45C25C2: 48 focused tests passed.
+- B45C25C4: 12 additional focused tests passed.
+- B45C25D2: 30 focused tests passed.
+- B45C25D4: 40 focused tests passed.
+- B45C25E1: 1081 integrated tests passed.
+
+The 1081 integrated tests include the 150 new focused tests.
+No cumulative double counting is permitted.
+
+### Restrictions
+
+No production configuration provisioned.
+No independently authenticated source.
+No policy activation.
+No trading or release authorization.

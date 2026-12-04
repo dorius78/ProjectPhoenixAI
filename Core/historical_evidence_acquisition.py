@@ -2006,3 +2006,1122 @@ def assess_external_authority_economic_evidence_v3(
         )
 
     return result
+
+
+
+# B45C25A - Declared authority acquisition binding.
+
+@dataclass(frozen=True, slots=True)
+class HistoricalAuthorityEndpointBinding:
+
+    binding_id: str
+    authority_id: str
+    authority_key_id: str
+    authority_key_fingerprint: str
+    endpoint: str
+    provider_id: str
+    channel_id: str
+    acquisition_reference: str
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+
+    @property
+    def independent_authority_verified(self):
+        return False
+
+    @property
+    def external_provider_authenticated(self):
+        return False
+
+    @property
+    def external_channel_authenticated(self):
+        return False
+
+    @property
+    def source_authenticated(self):
+        return False
+
+    @property
+    def model_eligible(self):
+        return False
+
+    @property
+    def execution_authorized(self):
+        return False
+
+    @property
+    def promotion_authorized(self):
+        return False
+
+    @property
+    def release_authorized(self):
+        return False
+
+
+def assess_historical_authority_endpoint_binding(
+    binding,
+    *,
+    request,
+    registry,
+    provider_id,
+    channel_id,
+    acquisition_reference,
+    assessed_at_utc,
+):
+
+    from Core.mt5_broker_trust_registry import (
+        HistoricalAuthorityRegistry,
+    )
+
+    import json
+    import re
+
+    if type(binding) is not HistoricalAuthorityEndpointBinding:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_BINDING_INVALID"
+        )
+
+    if type(registry) is not HistoricalAuthorityRegistry:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_REGISTRY_INVALID"
+        )
+
+    for field in (
+        "binding_id",
+        "authority_id",
+        "authority_key_id",
+        "provider_id",
+        "channel_id",
+        "acquisition_reference",
+    ):
+        _identity(
+            getattr(binding, field),
+            field.upper(),
+        )
+
+    fingerprint = binding.authority_key_fingerprint
+
+    if (
+        type(fingerprint) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{64}", fingerprint
+        ) is None
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_FINGERPRINT_INVALID"
+        )
+
+    assessed = _utc(
+        assessed_at_utc,
+        "ASSESSED_AT",
+    )
+
+    valid_from = _utc(
+        binding.valid_from_utc,
+        "VALID_FROM",
+    )
+
+    valid_until = _utc(
+        binding.valid_until_utc,
+        "VALID_UNTIL",
+    )
+
+    if valid_from >= valid_until:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_VALIDITY_INVALID"
+        )
+
+    if not valid_from <= assessed <= valid_until:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_BINDING_EXPIRED"
+        )
+
+    if type(binding.endpoint) is not str:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_INVALID"
+        )
+
+    validated = validate_external_historical_request(
+        request,
+        approved_endpoints=frozenset({
+            binding.endpoint,
+        }),
+    )
+
+    if validated.endpoint != binding.endpoint:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_MISMATCH"
+        )
+
+    if validated.declared_source_id != binding.authority_id:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_SOURCE_MISMATCH"
+        )
+
+    for supplied, expected, reason in (
+        (
+            provider_id,
+            binding.provider_id,
+            "AUTHORITY_ENDPOINT_PROVIDER_MISMATCH",
+        ),
+        (
+            channel_id,
+            binding.channel_id,
+            "AUTHORITY_ENDPOINT_CHANNEL_MISMATCH",
+        ),
+        (
+            acquisition_reference,
+            binding.acquisition_reference,
+            "AUTHORITY_ENDPOINT_REFERENCE_MISMATCH",
+        ),
+    ):
+        if type(supplied) is not str or supplied != expected:
+            raise HistoricalAcquisitionError(reason)
+
+    resolution = registry.resolve(
+        authority_id=binding.authority_id,
+        key_id=binding.authority_key_id,
+        assessed_at_utc=assessed,
+    )
+
+    if resolution["status"] != "DECLARED_ROOT_MATCH":
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_ROOT_UNAVAILABLE"
+        )
+
+    authority_root = resolution["root"]
+
+    if not hmac.compare_digest(
+        authority_root.fingerprint,
+        fingerprint,
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_KEY_MISMATCH"
+        )
+
+    if (
+        authority_root.acquisition_reference
+        != binding.acquisition_reference
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_ENDPOINT_ROOT_REFERENCE_MISMATCH"
+        )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_AUTHORITY_ENDPOINT_BINDING_V1",
+        "status":
+            "PRELIMINARY_DECLARED_ENDPOINT_BINDING_RECONCILED",
+        "binding_id": binding.binding_id,
+        "authority_id": binding.authority_id,
+        "authority_key_id": binding.authority_key_id,
+        "authority_key_fingerprint": fingerprint,
+        "endpoint": binding.endpoint,
+        "provider_id": binding.provider_id,
+        "channel_id": binding.channel_id,
+        "acquisition_reference": binding.acquisition_reference,
+        "acquisition_id": validated.acquisition_id,
+        "expected_content_sha256":
+            validated.expected_content_sha256,
+        "valid_from_utc":
+            valid_from.isoformat(timespec="microseconds"),
+        "valid_until_utc":
+            valid_until.isoformat(timespec="microseconds"),
+        "assessed_at_utc":
+            assessed.isoformat(timespec="microseconds"),
+        "declared_endpoint_binding_reconciled": True,
+        "independent_authority_verified": False,
+        "independent_key_pin_verified": False,
+        "external_provider_authenticated": False,
+        "external_channel_authenticated": False,
+        "independent_acquisition_verified": False,
+        "source_authenticated": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result
+
+
+
+# B45C25C1 - Bound external authority acquisition.
+
+def acquire_bound_external_authority_provenance(
+    *,
+    binding,
+    request,
+    registry,
+    provider_id,
+    channel_id,
+    acquisition_reference,
+):
+
+    started_at = datetime.now(timezone.utc)
+
+    before = assess_historical_authority_endpoint_binding(
+        binding,
+        request=request,
+        registry=registry,
+        provider_id=provider_id,
+        channel_id=channel_id,
+        acquisition_reference=acquisition_reference,
+        assessed_at_utc=started_at,
+    )
+
+    acquired, provenance, assessment = (
+        acquire_external_authority_provenance(
+            request=request,
+            approved_endpoints=frozenset({
+                binding.endpoint,
+            }),
+            registry=registry,
+            authority_id=binding.authority_id,
+            authority_key_id=binding.authority_key_id,
+            acquisition_reference=acquisition_reference,
+            provider_id=provider_id,
+            channel_id=channel_id,
+        )
+    )
+
+    if type(acquired) is not AcquiredHistoricalContent:
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_ACQUISITION_INVALID"
+        )
+
+    completed_at = datetime.now(timezone.utc)
+
+    acquired_at = _utc(
+        acquired.acquired_at_utc,
+        "ACQUIRED_AT",
+    )
+
+    assessed_at = _utc(
+        acquired.assessed_at_utc,
+        "ASSESSED_AT",
+    )
+
+    if not (
+        started_at
+        <= acquired_at
+        <= assessed_at
+        <= completed_at
+    ):
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_CHRONOLOGY_INVALID"
+        )
+
+    after = assess_historical_authority_endpoint_binding(
+        binding,
+        request=request,
+        registry=registry,
+        provider_id=provider_id,
+        channel_id=channel_id,
+        acquisition_reference=acquisition_reference,
+        assessed_at_utc=completed_at,
+    )
+
+    for field in (
+        "binding_id",
+        "authority_id",
+        "authority_key_id",
+        "authority_key_fingerprint",
+        "endpoint",
+        "provider_id",
+        "channel_id",
+        "acquisition_reference",
+        "acquisition_id",
+        "expected_content_sha256",
+        "valid_from_utc",
+        "valid_until_utc",
+    ):
+        if before[field] != after[field]:
+            raise HistoricalAcquisitionError(
+                "BOUND_AUTHORITY_BINDING_CHANGED"
+            )
+
+    if (
+        acquired.acquisition_id != request.acquisition_id
+        or acquired.declared_source_id != binding.authority_id
+        or acquired.source_reference != binding.endpoint
+    ):
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_CONTENT_IDENTITY_MISMATCH"
+        )
+
+    from Core.mt5_broker_trust_registry import (
+        HistoricalAuthorityAcquisition,
+        assess_historical_authority_acquisition,
+    )
+
+    if type(provenance) is not HistoricalAuthorityAcquisition:
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_PROVENANCE_INVALID"
+        )
+
+    if (
+        provenance.authority_id != binding.authority_id
+        or provenance.authority_key_id != binding.authority_key_id
+        or provenance.authority_key_fingerprint
+            != binding.authority_key_fingerprint
+        or provenance.provider_id != binding.provider_id
+        or provenance.channel_id != binding.channel_id
+        or provenance.acquisition_reference
+            != binding.acquisition_reference
+        or provenance.acquisition_id != acquired.acquisition_id
+        or provenance.document_sha256
+            != acquired.original_content_sha256
+        or provenance.acquired_at_utc != acquired_at
+        or provenance.origin != "EXTERNAL_DECLARATION"
+    ):
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_PROVENANCE_MISMATCH"
+        )
+
+    if type(assessment) is not dict:
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_ASSESSMENT_INVALID"
+        )
+
+    checked = acquire_historical_content(
+        acquisition_id=acquired.acquisition_id,
+        declared_source_id=acquired.declared_source_id,
+        source_reference=acquired.source_reference,
+        original_content=acquired.original_content,
+        acquired_at_utc=acquired_at,
+        assessed_at_utc=assessed_at,
+        expected_content_sha256=request.expected_content_sha256,
+        max_content_bytes=request.max_content_bytes,
+    )
+
+    if (
+        request.expected_content_sha256 is None
+        or checked != acquired
+    ):
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_CONTENT_MISMATCH"
+        )
+
+    if assessment.get("status") != (
+        "PRELIMINARY_DECLARED_ACQUISITION_RECONCILED"
+    ):
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_ASSESSMENT_STATUS_INVALID"
+        )
+
+    for field in (
+        "external_provider_authenticated",
+        "external_channel_authenticated",
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_revocation_status_verified",
+        "trusted_signing_time_verified",
+        "independent_custody_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        if assessment.get(field) is not False:
+            raise HistoricalAcquisitionError(
+                "BOUND_AUTHORITY_UNAUTHORIZED_STATE"
+            )
+
+    # B45C25C3 - Full provenance reconciliation.
+    recomputed = assess_historical_authority_acquisition(provenance, registry=registry, original_content=checked.original_content, assessed_at_utc=checked.assessed_at_utc)
+
+    if type(recomputed) is not dict:
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_RECOMPUTED_ASSESSMENT_INVALID"
+        )
+
+    import json
+
+    try:
+        supplied_bytes = json.dumps(
+            assessment,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+
+        recomputed_bytes = json.dumps(
+            recomputed,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+
+    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_ASSESSMENT_ENCODING_INVALID"
+        ) from exc
+
+    if not hmac.compare_digest(
+        supplied_bytes,
+        recomputed_bytes,
+    ):
+        raise HistoricalAcquisitionError(
+            "BOUND_AUTHORITY_ASSESSMENT_MISMATCH"
+        )
+
+    return acquired, provenance, recomputed, before, after
+
+
+
+# B45C25D1 - Controlled authority endpoint configuration.
+
+@dataclass(frozen=True, slots=True)
+class HistoricalAuthorityEndpointConfiguration:
+
+    configuration_id: str
+    bindings: tuple[HistoricalAuthorityEndpointBinding, ...]
+
+    @property
+    def source_authenticated(self):
+        return False
+
+    @property
+    def release_authorized(self):
+        return False
+
+
+def canonical_authority_endpoint_configuration(
+    configuration,
+):
+
+    import json
+    import re
+    from urllib.parse import urlsplit
+
+    if type(configuration) is not (
+        HistoricalAuthorityEndpointConfiguration
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_CONFIGURATION_INVALID"
+        )
+
+    configuration_id = _identity(
+        configuration.configuration_id,
+        "CONFIGURATION_ID",
+    )
+
+    bindings = configuration.bindings
+
+    if (
+        type(bindings) is not tuple
+        or not bindings
+        or len(bindings) > 1024
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_CONFIGURATION_BINDINGS_INVALID"
+        )
+
+    identifiers = set()
+    routes = set()
+    documents = []
+
+    for binding in bindings:
+
+        if type(binding) is not (
+            HistoricalAuthorityEndpointBinding
+        ):
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_BINDING_INVALID"
+            )
+
+        document = {}
+
+        for field in (
+            "binding_id",
+            "authority_id",
+            "authority_key_id",
+            "provider_id",
+            "channel_id",
+            "acquisition_reference",
+        ):
+            document[field] = _identity(
+                getattr(binding, field),
+                field.upper(),
+            )
+
+        fingerprint = binding.authority_key_fingerprint
+
+        if (
+            type(fingerprint) is not str
+            or re.fullmatch(
+                r"[0-9a-f]{64}",
+                fingerprint,
+            ) is None
+        ):
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_FINGERPRINT_INVALID"
+            )
+
+        endpoint = binding.endpoint
+
+        if (
+            type(endpoint) is not str
+            or not endpoint
+            or len(endpoint) > 2048
+            or not endpoint.isascii()
+            or any(
+                ord(character) <= 32
+                or ord(character) == 127
+                for character in endpoint
+            )
+            or chr(92) in endpoint
+        ):
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_ENDPOINT_INVALID"
+            )
+
+        try:
+            parsed = urlsplit(endpoint)
+
+            valid_endpoint = (
+                parsed.scheme == "https"
+                and bool(parsed.hostname)
+                and parsed.username is None
+                and parsed.password is None
+                and parsed.port in (None, 443)
+                and not parsed.query
+                and not parsed.fragment
+                and "?" not in endpoint
+                and "#" not in endpoint
+            )
+
+        except ValueError as exc:
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_ENDPOINT_INVALID"
+            ) from exc
+
+        if not valid_endpoint:
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_ENDPOINT_INVALID"
+            )
+
+        valid_from = _utc(
+            binding.valid_from_utc,
+            "VALID_FROM",
+        )
+
+        valid_until = _utc(
+            binding.valid_until_utc,
+            "VALID_UNTIL",
+        )
+
+        if valid_from >= valid_until:
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_VALIDITY_INVALID"
+            )
+
+        if binding.binding_id in identifiers:
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_DUPLICATE_ID"
+            )
+
+        identifiers.add(binding.binding_id)
+
+        route = (
+            binding.authority_id,
+            binding.authority_key_id,
+            binding.endpoint,
+        )
+
+        if route in routes:
+            raise HistoricalAcquisitionError(
+                "AUTHORITY_CONFIGURATION_DUPLICATE_ROUTE"
+            )
+
+        routes.add(route)
+
+        document.update({
+            "authority_key_fingerprint": fingerprint,
+            "endpoint": endpoint,
+            "valid_from_utc":
+                valid_from.isoformat(timespec="microseconds"),
+            "valid_until_utc":
+                valid_until.isoformat(timespec="microseconds"),
+        })
+
+        documents.append(document)
+
+    payload = {
+        "protocol":
+            "PHX_HISTORICAL_AUTHORITY_ENDPOINT_CONFIGURATION_V1",
+        "configuration_id": configuration_id,
+        "bindings": sorted(
+            documents,
+            key=lambda item: item["binding_id"],
+        ),
+    }
+
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+def resolve_configured_authority_endpoint(
+    configuration,
+    *,
+    expected_configuration_sha256,
+    binding_id,
+    authority_id,
+    authority_key_id,
+    request,
+    registry,
+    assessed_at_utc,
+):
+
+    import re
+
+    if (
+        type(expected_configuration_sha256) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{64}",
+            expected_configuration_sha256,
+        ) is None
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_CONFIGURATION_PIN_INVALID"
+        )
+
+    document = canonical_authority_endpoint_configuration(
+        configuration
+    )
+
+    computed_digest = hashlib.sha256(
+        document
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        expected_configuration_sha256,
+        computed_digest,
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_CONFIGURATION_DIGEST_MISMATCH"
+        )
+
+    binding_id = _identity(
+        binding_id,
+        "BINDING_ID",
+    )
+
+    authority_id = _identity(
+        authority_id,
+        "AUTHORITY_ID",
+    )
+
+    authority_key_id = _identity(
+        authority_key_id,
+        "AUTHORITY_KEY_ID",
+    )
+
+    matches = tuple(
+        binding
+        for binding in configuration.bindings
+        if binding.binding_id == binding_id
+    )
+
+    if len(matches) != 1:
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_CONFIGURATION_BINDING_UNAVAILABLE"
+        )
+
+    binding = matches[0]
+
+    if (
+        binding.authority_id != authority_id
+        or binding.authority_key_id != authority_key_id
+    ):
+        raise HistoricalAcquisitionError(
+            "AUTHORITY_CONFIGURATION_IDENTITY_MISMATCH"
+        )
+
+    assessment = assess_historical_authority_endpoint_binding(
+        binding,
+        request=request,
+        registry=registry,
+        provider_id=binding.provider_id,
+        channel_id=binding.channel_id,
+        acquisition_reference=binding.acquisition_reference,
+        assessed_at_utc=assessed_at_utc,
+    )
+
+    return binding, assessment
+
+
+
+# B45C25D3 - Configuration-controlled authority acquisition.
+
+def acquire_configured_external_authority_provenance(
+    *,
+    configuration,
+    expected_configuration_sha256,
+    binding_id,
+    authority_id,
+    authority_key_id,
+    request,
+    registry,
+):
+
+    import json
+
+    started_at = datetime.now(timezone.utc)
+
+    resolver_arguments = {
+        "expected_configuration_sha256":
+            expected_configuration_sha256,
+        "binding_id": binding_id,
+        "authority_id": authority_id,
+        "authority_key_id": authority_key_id,
+        "request": request,
+        "registry": registry,
+    }
+
+    binding, configuration_before = (
+        resolve_configured_authority_endpoint(
+            configuration,
+            assessed_at_utc=started_at,
+            **resolver_arguments,
+        )
+    )
+
+    configuration_document_before = (
+        canonical_authority_endpoint_configuration(
+            configuration
+        )
+    )
+
+    if not hmac.compare_digest(
+        hashlib.sha256(
+            configuration_document_before
+        ).hexdigest(),
+        expected_configuration_sha256,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_INITIAL_DIGEST_MISMATCH"
+        )
+
+    result = acquire_bound_external_authority_provenance(
+        binding=binding,
+        request=request,
+        registry=registry,
+        provider_id=binding.provider_id,
+        channel_id=binding.channel_id,
+        acquisition_reference=binding.acquisition_reference,
+    )
+
+    if type(result) is not tuple or len(result) != 5:
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_RESULT_INVALID"
+        )
+
+    (
+        acquired,
+        provenance,
+        assessment,
+        binding_before,
+        binding_after,
+    ) = result
+
+    if type(acquired) is not AcquiredHistoricalContent:
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_CONTENT_INVALID"
+        )
+
+    from Core.mt5_broker_trust_registry import (
+        HistoricalAuthorityAcquisition,
+    )
+
+    if type(provenance) is not HistoricalAuthorityAcquisition:
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_PROVENANCE_INVALID"
+        )
+
+    completed_at = datetime.now(timezone.utc)
+
+    if not (
+        started_at
+        <= _utc(acquired.acquired_at_utc, "ACQUIRED_AT")
+        <= _utc(acquired.assessed_at_utc, "ASSESSED_AT")
+        <= completed_at
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_CHRONOLOGY_INVALID"
+        )
+
+    confirmed_binding, configuration_after = (
+        resolve_configured_authority_endpoint(
+            configuration,
+            assessed_at_utc=completed_at,
+            **resolver_arguments,
+        )
+    )
+
+    configuration_document_after = (
+        canonical_authority_endpoint_configuration(
+            configuration
+        )
+    )
+
+    if not hmac.compare_digest(
+        configuration_document_before,
+        configuration_document_after,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_CONFIGURATION_CHANGED"
+        )
+
+    if not hmac.compare_digest(
+        hashlib.sha256(
+            configuration_document_after
+        ).hexdigest(),
+        expected_configuration_sha256,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_FINAL_DIGEST_MISMATCH"
+        )
+
+    if binding != confirmed_binding:
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_BINDING_CHANGED"
+        )
+
+    if (
+        provenance.authority_id != binding.authority_id
+        or provenance.authority_key_id != binding.authority_key_id
+        or provenance.authority_key_fingerprint
+            != binding.authority_key_fingerprint
+        or provenance.provider_id != binding.provider_id
+        or provenance.channel_id != binding.channel_id
+        or provenance.acquisition_reference
+            != binding.acquisition_reference
+        or provenance.acquisition_id != request.acquisition_id
+        or provenance.document_sha256
+            != acquired.original_content_sha256
+        or provenance.acquired_at_utc
+            != acquired.acquired_at_utc
+        or provenance.origin != "EXTERNAL_DECLARATION"
+        or acquired.source_reference != binding.endpoint
+        or acquired.declared_source_id != binding.authority_id
+        or acquired.acquisition_id != request.acquisition_id
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_IDENTITY_MISMATCH"
+        )
+
+    binding_assessments = (
+        configuration_before,
+        binding_before,
+        binding_after,
+        configuration_after,
+    )
+
+    identity_fields = (
+        "binding_id",
+        "authority_id",
+        "authority_key_id",
+        "authority_key_fingerprint",
+        "endpoint",
+        "provider_id",
+        "channel_id",
+        "acquisition_reference",
+        "acquisition_id",
+        "expected_content_sha256",
+        "valid_from_utc",
+        "valid_until_utc",
+    )
+
+    for item in binding_assessments:
+
+        if type(item) is not dict:
+            raise HistoricalAcquisitionError(
+                "CONFIGURED_AUTHORITY_BINDING_ASSESSMENT_INVALID"
+            )
+
+        if item.get("status") != (
+            "PRELIMINARY_DECLARED_ENDPOINT_BINDING_RECONCILED"
+        ):
+            raise HistoricalAcquisitionError(
+                "CONFIGURED_AUTHORITY_BINDING_STATUS_INVALID"
+            )
+
+        if item.get(
+            "declared_endpoint_binding_reconciled"
+        ) is not True:
+            raise HistoricalAcquisitionError(
+                "CONFIGURED_AUTHORITY_BINDING_UNRECONCILED"
+            )
+
+        for field in identity_fields:
+
+            if (
+                field not in item
+                or field not in configuration_before
+                or item[field] != configuration_before[field]
+            ):
+                raise HistoricalAcquisitionError(
+                    "CONFIGURED_AUTHORITY_BINDING_ASSESSMENT_MISMATCH"
+                )
+
+        for field in (
+            "independent_authority_verified",
+            "independent_key_pin_verified",
+            "external_provider_authenticated",
+            "external_channel_authenticated",
+            "independent_acquisition_verified",
+            "source_authenticated",
+            "model_eligible",
+            "execution_authorized",
+            "promotion_authorized",
+            "release_authorized",
+        ):
+            if item.get(field) is not False:
+                raise HistoricalAcquisitionError(
+                    "CONFIGURED_AUTHORITY_UNAUTHORIZED_BINDING_STATE"
+                )
+
+        unsigned = dict(item)
+
+        supplied_digest = unsigned.pop(
+            "assessment_sha256",
+            None,
+        )
+
+        encoded = json.dumps(
+            unsigned,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+
+        if (
+            type(supplied_digest) is not str
+            or not hmac.compare_digest(
+                supplied_digest,
+                hashlib.sha256(encoded).hexdigest(),
+            )
+        ):
+            raise HistoricalAcquisitionError(
+                "CONFIGURED_AUTHORITY_BINDING_DIGEST_MISMATCH"
+            )
+
+    if type(assessment) is not dict:
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_ASSESSMENT_INVALID"
+        )
+
+    if assessment.get("status") != (
+        "PRELIMINARY_DECLARED_ACQUISITION_RECONCILED"
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURED_AUTHORITY_ASSESSMENT_STATUS_INVALID"
+        )
+
+    for field in (
+        "external_provider_authenticated",
+        "external_channel_authenticated",
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_revocation_status_verified",
+        "trusted_signing_time_verified",
+        "independent_custody_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        if assessment.get(field) is not False:
+            raise HistoricalAcquisitionError(
+                "CONFIGURED_AUTHORITY_UNAUTHORIZED_STATE"
+            )
+
+    configuration_assessment = {
+        "protocol":
+            "PHX_CONFIGURED_HISTORICAL_AUTHORITY_ACQUISITION_V1",
+        "status":
+            "PRELIMINARY_CONFIGURED_ACQUISITION_RECONCILED",
+        "configuration_id": configuration.configuration_id,
+        "configuration_sha256": expected_configuration_sha256,
+        "binding_id": binding.binding_id,
+        "authority_id": binding.authority_id,
+        "authority_key_id": binding.authority_key_id,
+        "authority_key_fingerprint":
+            binding.authority_key_fingerprint,
+        "endpoint": binding.endpoint,
+        "provider_id": binding.provider_id,
+        "channel_id": binding.channel_id,
+        "acquisition_reference": binding.acquisition_reference,
+        "acquisition_id": acquired.acquisition_id,
+        "original_content_sha256":
+            acquired.original_content_sha256,
+        "configuration_before_sha256":
+            configuration_before["assessment_sha256"],
+        "binding_before_sha256":
+            binding_before["assessment_sha256"],
+        "binding_after_sha256":
+            binding_after["assessment_sha256"],
+        "configuration_after_sha256":
+            configuration_after["assessment_sha256"],
+        "provenance_assessment_sha256":
+            assessment["assessment_sha256"],
+        "started_at_utc":
+            started_at.isoformat(timespec="microseconds"),
+        "completed_at_utc":
+            completed_at.isoformat(timespec="microseconds"),
+        "declared_configuration_reconciled": True,
+        "independent_configuration_authenticity_verified": False,
+        "independent_authority_verified": False,
+        "independent_key_pin_verified": False,
+        "external_provider_authenticated": False,
+        "external_channel_authenticated": False,
+        "independent_acquisition_verified": False,
+        "source_authenticated": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    encoded = json.dumps(
+        configuration_assessment,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    configuration_assessment["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return (
+        acquired,
+        provenance,
+        assessment,
+        configuration_assessment,
+    )

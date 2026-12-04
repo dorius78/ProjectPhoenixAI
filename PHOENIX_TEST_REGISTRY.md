@@ -2174,3 +2174,44 @@ and must not be added to its total.
 - RELEASE AUTHORIZED: FALSE.
 - MT5 connection and DEMO safety gate tests excluded.
 - No trading activation authorized.
+
+
+## B45C25 CONSOLIDATION - 2026-12-04
+
+### Focused test evidence
+
+| Checkpoint | Scope | Passed |
+|---|---|---:|
+| B45C25B | Endpoint binding contract | 20 |
+| B45C25C2 | Bound authority acquisition | 48 |
+| B45C25C4 | Provenance assessment reconciliation | 12 |
+| B45C25D2 | Controlled configuration | 30 |
+| B45C25D4 | Configured acquisition | 40 |
+| Total | New focused tests | 150 |
+
+### Integrated regression
+
+- Checkpoint: B45C25E1 PASS.
+- Previous integrated baseline: 931.
+- New test cases: 150.
+- Integrated tests passed: 1081/1081.
+- Exit code: 0.
+- Test modules: 12.
+- Workspace files unchanged: 586.
+- Full project regression: NOT PERFORMED.
+- MT5 connection: NOT REQUESTED.
+- Real provider acquisition: NOT REQUESTED.
+
+### Evidence references
+
+- Backup: C:\PhoenixAI_SafeBackups\V105_B45C25E1_20261204_204712_226084
+- Report SHA256: 0e3177b02055edcdf730132e3a670a00a7410b065201bdd93b8873958e6a41c9
+- Manifest SHA256: 35cebbd81d7fbf5352c5236d13e93d3319c1d8266f9c856c87e81d3f72e83a0f
+- Evidence manifest entries verified: 14.
+- Production source SHA256: 6e30a5b1eab8bd2084d26d9fa780e7058f430bb0d396328e52ea3873ab437b0b
+- Test source SHA256: d8cb4bc85371b7b823d02cfa861903c22e6c16c37e118a7757ac261a67f6f859
+
+Integrated and focused test results overlap.
+Do not add 150 again to the 1081 integrated tests.
+
+Release authorized: FALSE.

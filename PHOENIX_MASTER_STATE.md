@@ -4600,3 +4600,70 @@ Do not restart the project or duplicate existing modules.
 - Reuse existing modules and avoid duplicate acquisition infrastructure.
 - Preserve all existing multi-broker and prop-firm requirements.
 - No new roadmap phase or operational authorization is introduced.
+
+
+## B45C25 CONSOLIDATION - 2026-12-04
+
+### Current technical checkpoint
+
+- Version: V10.5.
+- Roadmap phase: 3 - Historical Market Research.
+- Development block: B45C25.
+- Technical validation checkpoint: B45C25E1 PASS.
+- Integrated regression: 1081/1081 passed.
+- New focused tests: 150/150 passed.
+- Regression modules: 12.
+- Workspace integrity: 586 tracked files unchanged during regression.
+- Git branch: fix/mt5-sync-safety-20261031.
+- Pre-consolidation HEAD: bad919a600e2254c822fdbf9d6ecef6aacdef467.
+
+### Implemented capabilities
+
+- Immutable historical authority endpoint binding.
+- Authority-specific endpoint, provider and channel reconciliation.
+- Authority key fingerprint and acquisition reference reconciliation.
+- UTC validity interval enforcement.
+- Pre-acquisition and post-acquisition binding validation.
+- Full bound provenance assessment recomputation.
+- Immutable declared endpoint configuration.
+- Canonical configuration serialization.
+- Deterministic SHA256 configuration digest.
+- Duplicate binding identifier and route rejection.
+- Configuration-controlled authority endpoint resolution.
+- Configured acquisition using existing protected HTTPS infrastructure.
+- Configuration digest revalidation after acquisition.
+- Preliminary configured acquisition assessment.
+
+### Development files
+
+- Core/historical_evidence_acquisition.py
+- Tests/test_historical_authority_acquisition.py
+
+### Remaining limitations
+
+- Independent configuration authenticity is not established.
+- The expected configuration digest is not independently provisioned.
+- Production authority configuration is not provisioned.
+- Configured acquisition assessment reconciliation is not yet exhaustive.
+- Existing preliminary acquisition entry points remain available.
+- Real external provider acquisition is not demonstrated.
+- Independent source authentication is not demonstrated.
+- External revocation, timestamp and custody requirements remain open.
+- Semantic economic evidence validation remains open.
+- Full project regression was not performed.
+
+### Mandatory authorization state
+
+- SOURCE AUTHENTICATED: FALSE.
+- MODEL ELIGIBLE: FALSE.
+- EXECUTION AUTHORIZED: FALSE.
+- PROMOTION AUTHORIZED: FALSE.
+- POLICY ACTIVATION: NOT PERFORMED.
+- RELEASE AUTHORIZED: FALSE.
+
+### Continuation
+
+Complete B45C25 documentation and Git consolidation.
+Continue the existing Phase 3 evidence trust chain development.
+Preserve all eleven official roadmap phases.
+Do not activate trading or scientific validation policy.

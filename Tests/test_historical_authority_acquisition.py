@@ -1875,3 +1875,1973 @@ def test_external_economic_v3_checkpoint_invalid(
         match="EXTERNAL_ECONOMIC_V3_UNAUTHORIZED_STATE",
     ):
         run_external_economic_v3_case(case)
+
+
+
+# B45C25B - Authority endpoint binding validation.
+
+@pytest.fixture
+def authority_endpoint_binding_case(
+    external_authority_case,
+):
+    from datetime import datetime, timezone
+
+    module, root, registry, _, request, _ = (
+        external_authority_case
+    )
+
+    binding = module.HistoricalAuthorityEndpointBinding(
+        binding_id="BINDING_TEST",
+        authority_id=root.authority_id,
+        authority_key_id=root.key_id,
+        authority_key_fingerprint=root.fingerprint,
+        endpoint=request.endpoint,
+        provider_id="TEST_PROVIDER",
+        channel_id="TEST_CHANNEL",
+        acquisition_reference=root.acquisition_reference,
+        valid_from_utc=datetime(
+            2024, 1, 1, tzinfo=timezone.utc
+        ),
+        valid_until_utc=datetime(
+            2026, 1, 1, tzinfo=timezone.utc
+        ),
+    )
+
+    arguments = {
+        "binding": binding,
+        "request": request,
+        "registry": registry,
+        "provider_id": binding.provider_id,
+        "channel_id": binding.channel_id,
+        "acquisition_reference":
+            binding.acquisition_reference,
+        "assessed_at_utc": datetime(
+            2025, 1, 1, tzinfo=timezone.utc
+        ),
+    }
+
+    return module, arguments
+
+
+def run_authority_endpoint_binding_case(
+    case, **changes,
+):
+    module, arguments = case
+
+    return (
+        module.assess_historical_authority_endpoint_binding(
+            **(arguments | changes)
+        )
+    )
+
+
+def test_authority_endpoint_binding_valid(
+    authority_endpoint_binding_case,
+):
+    import json
+    import hashlib
+
+    case = authority_endpoint_binding_case
+
+    _, arguments = case
+
+    result = run_authority_endpoint_binding_case(case)
+
+    assert result["protocol"] == (
+        "PHX_HISTORICAL_AUTHORITY_ENDPOINT_BINDING_V1"
+    )
+
+    assert result["status"] == (
+        "PRELIMINARY_DECLARED_ENDPOINT_BINDING_RECONCILED"
+    )
+
+    assert result[
+        "declared_endpoint_binding_reconciled"
+    ] is True
+
+    binding = arguments["binding"]
+
+    for field in (
+        "binding_id",
+        "authority_id",
+        "authority_key_id",
+        "authority_key_fingerprint",
+        "endpoint",
+        "provider_id",
+        "channel_id",
+        "acquisition_reference",
+    ):
+        assert result[field] == getattr(binding, field)
+
+    for field in (
+        "independent_authority_verified",
+        "independent_key_pin_verified",
+        "external_provider_authenticated",
+        "external_channel_authenticated",
+        "independent_acquisition_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+    unsigned = dict(result)
+
+    claimed = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert claimed == hashlib.sha256(
+        encoded
+    ).hexdigest()
+
+    assert result == run_authority_endpoint_binding_case(
+        case
+    )
+
+
+def test_authority_endpoint_binding_immutable(
+    authority_endpoint_binding_case,
+):
+    from dataclasses import FrozenInstanceError
+
+    _, arguments = authority_endpoint_binding_case
+
+    binding = arguments["binding"]
+
+    with pytest.raises(FrozenInstanceError):
+        binding.provider_id = "ALTERED_PROVIDER"
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    (
+        "binding",
+        None,
+        "AUTHORITY_ENDPOINT_BINDING_INVALID",
+    ),
+    (
+        "registry",
+        None,
+        "AUTHORITY_ENDPOINT_REGISTRY_INVALID",
+    ),
+    (
+        "provider_id",
+        "OTHER_PROVIDER",
+        "AUTHORITY_ENDPOINT_PROVIDER_MISMATCH",
+    ),
+    (
+        "channel_id",
+        "OTHER_CHANNEL",
+        "AUTHORITY_ENDPOINT_CHANNEL_MISMATCH",
+    ),
+    (
+        "acquisition_reference",
+        "OTHER_REFERENCE",
+        "AUTHORITY_ENDPOINT_REFERENCE_MISMATCH",
+    ),
+])
+def test_authority_endpoint_binding_invalid_input(
+    authority_endpoint_binding_case,
+    field,
+    value,
+    reason,
+):
+    case = authority_endpoint_binding_case
+
+    module, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_authority_endpoint_binding_case(
+            case, **{field: value}
+        )
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    (
+        "authority_key_fingerprint",
+        "invalid",
+        "AUTHORITY_ENDPOINT_FINGERPRINT_INVALID",
+    ),
+    (
+        "authority_key_fingerprint",
+        "0" * 64,
+        "AUTHORITY_ENDPOINT_KEY_MISMATCH",
+    ),
+    (
+        "authority_key_id",
+        "UNKNOWN_KEY",
+        "AUTHORITY_ENDPOINT_ROOT_UNAVAILABLE",
+    ),
+    (
+        "authority_id",
+        "UNKNOWN_AUTHORITY",
+        "AUTHORITY_ENDPOINT_SOURCE_MISMATCH",
+    ),
+    (
+        "endpoint",
+        None,
+        "AUTHORITY_ENDPOINT_INVALID",
+    ),
+])
+def test_authority_endpoint_binding_tampered(
+    authority_endpoint_binding_case,
+    field,
+    value,
+    reason,
+):
+    from dataclasses import replace
+
+    case = authority_endpoint_binding_case
+
+    module, arguments = case
+
+    binding = replace(
+        arguments["binding"],
+        **{field: value},
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_authority_endpoint_binding_case(
+            case, binding=binding
+        )
+
+
+@pytest.mark.parametrize("year", [2023, 2027])
+def test_authority_endpoint_binding_outside_validity(
+    authority_endpoint_binding_case,
+    year,
+):
+    from datetime import datetime, timezone
+
+    case = authority_endpoint_binding_case
+
+    module, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_BINDING_EXPIRED",
+    ):
+        run_authority_endpoint_binding_case(
+            case,
+            assessed_at_utc=datetime(
+                year, 1, 1, tzinfo=timezone.utc
+            ),
+        )
+
+
+@pytest.mark.parametrize("boundary", [
+    "valid_from_utc",
+    "valid_until_utc",
+])
+def test_authority_endpoint_binding_boundary(
+    authority_endpoint_binding_case,
+    boundary,
+):
+    case = authority_endpoint_binding_case
+
+    _, arguments = case
+
+    binding = arguments["binding"]
+
+    result = run_authority_endpoint_binding_case(
+        case,
+        assessed_at_utc=getattr(binding, boundary),
+    )
+
+    assert result[
+        "declared_endpoint_binding_reconciled"
+    ] is True
+
+
+def test_authority_endpoint_binding_invalid_interval(
+    authority_endpoint_binding_case,
+):
+    from dataclasses import replace
+
+    case = authority_endpoint_binding_case
+
+    module, arguments = case
+
+    binding = arguments["binding"]
+
+    invalid = replace(
+        binding,
+        valid_until_utc=binding.valid_from_utc,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_VALIDITY_INVALID",
+    ):
+        run_authority_endpoint_binding_case(
+            case, binding=invalid
+        )
+
+
+def test_authority_endpoint_binding_root_reference(
+    authority_endpoint_binding_case,
+):
+    from dataclasses import replace
+
+    case = authority_endpoint_binding_case
+
+    module, arguments = case
+
+    binding = replace(
+        arguments["binding"],
+        acquisition_reference="ALTERED_REFERENCE",
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_ROOT_REFERENCE_MISMATCH",
+    ):
+        run_authority_endpoint_binding_case(
+            case,
+            binding=binding,
+            acquisition_reference="ALTERED_REFERENCE",
+        )
+
+
+def test_authority_endpoint_binding_unapproved_endpoint(
+    authority_endpoint_binding_case,
+):
+    from dataclasses import replace
+
+    case = authority_endpoint_binding_case
+
+    module, arguments = case
+
+    request = replace(
+        arguments["request"],
+        endpoint="https://other.example/key.json",
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError
+    ):
+        run_authority_endpoint_binding_case(
+            case, request=request
+        )
+
+
+def test_authority_endpoint_binding_naive_timestamp(
+    authority_endpoint_binding_case,
+):
+    case = authority_endpoint_binding_case
+
+    module, arguments = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError
+    ):
+        run_authority_endpoint_binding_case(
+            case,
+            assessed_at_utc=arguments[
+                "assessed_at_utc"
+            ].replace(tzinfo=None),
+        )
+
+
+
+# B45C25C2 - Bound external acquisition validation.
+
+@pytest.fixture
+def bound_authority_case(external_authority_case):
+    from datetime import datetime, timezone, timedelta
+
+    module, root, registry, _, request, calls = (
+        external_authority_case
+    )
+
+    now = datetime.now(timezone.utc)
+
+    binding = module.HistoricalAuthorityEndpointBinding(
+        binding_id="BOUND_TEST",
+        authority_id=root.authority_id,
+        authority_key_id=root.key_id,
+        authority_key_fingerprint=root.fingerprint,
+        endpoint=request.endpoint,
+        provider_id="TEST_PROVIDER",
+        channel_id="TEST_CHANNEL",
+        acquisition_reference=root.acquisition_reference,
+        valid_from_utc=now - timedelta(days=1),
+        valid_until_utc=now + timedelta(days=1),
+    )
+
+    arguments = {
+        "binding": binding,
+        "request": request,
+        "registry": registry,
+        "provider_id": binding.provider_id,
+        "channel_id": binding.channel_id,
+        "acquisition_reference":
+            binding.acquisition_reference,
+    }
+
+    return module, arguments, calls
+
+
+def run_bound_authority_case(case, **changes):
+
+    module, arguments, _ = case
+
+    return module.acquire_bound_external_authority_provenance(
+        **(arguments | changes)
+    )
+
+
+def test_bound_authority_valid(bound_authority_case):
+
+    case = bound_authority_case
+
+    _, arguments, calls = case
+
+    acquired, provenance, assessment, before, after = (
+        run_bound_authority_case(case)
+    )
+
+    binding = arguments["binding"]
+
+    assert len(calls) == 1
+
+    assert acquired.source_reference == binding.endpoint
+
+    assert provenance.authority_id == binding.authority_id
+
+    assert provenance.authority_key_id == (
+        binding.authority_key_id
+    )
+
+    assert provenance.provider_id == binding.provider_id
+
+    assert provenance.channel_id == binding.channel_id
+
+    assert before[
+        "declared_endpoint_binding_reconciled"
+    ] is True
+
+    assert after[
+        "declared_endpoint_binding_reconciled"
+    ] is True
+
+    assert before["binding_id"] == after["binding_id"]
+
+    for result in (assessment, before, after):
+        for field in (
+            "source_authenticated",
+            "model_eligible",
+            "execution_authorized",
+            "promotion_authorized",
+            "release_authorized",
+        ):
+            assert result[field] is False
+
+
+@pytest.mark.parametrize("field, value", [
+    ("provider_id", "OTHER_PROVIDER"),
+    ("channel_id", "OTHER_CHANNEL"),
+    ("acquisition_reference", "OTHER_REFERENCE"),
+    ("registry", None),
+    ("binding", None),
+])
+def test_bound_authority_precheck_rejection(
+    bound_authority_case,
+    field,
+    value,
+):
+
+    case = bound_authority_case
+
+    module, _, calls = case
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_bound_authority_case(
+            case, **{field: value}
+        )
+
+    assert len(calls) == 0
+
+
+def test_bound_authority_expired_before_acquisition(
+    bound_authority_case,
+):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    case = bound_authority_case
+
+    module, arguments, calls = case
+
+    binding = arguments["binding"]
+
+    expired = replace(
+        binding,
+        valid_until_utc=(
+            binding.valid_from_utc
+            + timedelta(seconds=1)
+        ),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_BINDING_EXPIRED",
+    ):
+        run_bound_authority_case(
+            case, binding=expired
+        )
+
+    assert len(calls) == 0
+
+
+def test_bound_authority_postcheck_rejection(
+    bound_authority_case,
+    monkeypatch,
+):
+
+    case = bound_authority_case
+
+    module, _, calls = case
+
+    original = (
+        module.assess_historical_authority_endpoint_binding
+    )
+
+    assessments = []
+
+    def reject_second(*args, **kwargs):
+
+        assessments.append(1)
+
+        if len(assessments) == 2:
+            raise module.HistoricalAcquisitionError(
+                "AUTHORITY_ENDPOINT_BINDING_EXPIRED"
+            )
+
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        module,
+        "assess_historical_authority_endpoint_binding",
+        reject_second,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_BINDING_EXPIRED",
+    ):
+        run_bound_authority_case(case)
+
+    assert len(assessments) == 2
+    assert len(calls) == 1
+
+
+def test_bound_authority_changed_binding(
+    bound_authority_case,
+    monkeypatch,
+):
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = (
+        module.assess_historical_authority_endpoint_binding
+    )
+
+    assessments = []
+
+    def alter_second(*args, **kwargs):
+
+        result = original(*args, **kwargs)
+
+        assessments.append(1)
+
+        if len(assessments) == 2:
+            result["binding_id"] = "ALTERED_BINDING"
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "assess_historical_authority_endpoint_binding",
+        alter_second,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_BINDING_CHANGED",
+    ):
+        run_bound_authority_case(case)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("authority_id", "OTHER_AUTHORITY"),
+    ("authority_key_id", "OTHER_KEY"),
+    ("authority_key_fingerprint", "0" * 64),
+    ("provider_id", "OTHER_PROVIDER"),
+    ("channel_id", "OTHER_CHANNEL"),
+    ("acquisition_reference", "OTHER_REFERENCE"),
+    ("acquisition_id", "OTHER_ACQUISITION"),
+    ("document_sha256", "0" * 64),
+    ("origin", "SYNTHETIC"),
+])
+def test_bound_authority_tampered_provenance(
+    bound_authority_case,
+    monkeypatch,
+    field,
+    value,
+):
+    from dataclasses import replace
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        provenance = replace(
+            provenance, **{field: value}
+        )
+
+        return acquired, provenance, assessment
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_PROVENANCE_MISMATCH",
+    ):
+        run_bound_authority_case(case)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("acquisition_id", "OTHER_ACQUISITION"),
+    ("declared_source_id", "OTHER_AUTHORITY"),
+    ("source_reference", "https://other.example/key.json"),
+])
+def test_bound_authority_tampered_content_identity(
+    bound_authority_case,
+    monkeypatch,
+    field,
+    value,
+):
+    from dataclasses import replace
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        return (
+            replace(acquired, **{field: value}),
+            provenance,
+            assessment,
+        )
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_CONTENT_IDENTITY_MISMATCH",
+    ):
+        run_bound_authority_case(case)
+
+
+def test_bound_authority_tampered_original_bytes(
+    bound_authority_case,
+    monkeypatch,
+):
+    from dataclasses import replace
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        return (
+            replace(
+                acquired,
+                original_content=(
+                    acquired.original_content + b" altered"
+                ),
+            ),
+            provenance,
+            assessment,
+        )
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_bound_authority_case(case)
+
+
+def test_bound_authority_invalid_chronology(
+    bound_authority_case,
+    monkeypatch,
+):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        return (
+            replace(
+                acquired,
+                acquired_at_utc=(
+                    acquired.assessed_at_utc
+                    + timedelta(days=1)
+                ),
+            ),
+            provenance,
+            assessment,
+        )
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_CHRONOLOGY_INVALID",
+    ):
+        run_bound_authority_case(case)
+
+
+@pytest.mark.parametrize("field", [
+    "external_provider_authenticated",
+    "external_channel_authenticated",
+    "independent_acquisition_verified",
+    "independent_authority_verified",
+    "independent_revocation_status_verified",
+    "trusted_signing_time_verified",
+    "independent_custody_verified",
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+])
+@pytest.mark.parametrize("operation", [
+    "set_true",
+    "remove",
+])
+def test_bound_authority_unauthorized_assessment(
+    bound_authority_case,
+    monkeypatch,
+    field,
+    operation,
+):
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        assessment = dict(assessment)
+
+        if operation == "set_true":
+            assessment[field] = True
+        else:
+            assessment.pop(field)
+
+        return acquired, provenance, assessment
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_UNAUTHORIZED_STATE",
+    ):
+        run_bound_authority_case(case)
+
+
+def test_bound_authority_invalid_assessment_status(
+    bound_authority_case,
+    monkeypatch,
+):
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        assessment = dict(assessment)
+
+        assessment["status"] = "AUTHENTICATED"
+
+        return acquired, provenance, assessment
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_ASSESSMENT_STATUS_INVALID",
+    ):
+        run_bound_authority_case(case)
+
+
+
+# B45C25C4 - Complete provenance assessment reconciliation.
+
+@pytest.mark.parametrize("operation", [
+    "digest_changed",
+    "digest_removed",
+    "extra_field",
+    "forged_identity",
+    "forged_identity_rehashed",
+    "missing_protocol",
+    "invalid_protocol",
+])
+def test_bound_authority_assessment_reconciliation(
+    bound_authority_case,
+    monkeypatch,
+    operation,
+):
+    import json
+    import hashlib
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        assessment = dict(assessment)
+
+        if operation == "digest_changed":
+            assessment["assessment_sha256"] = "0" * 64
+
+        elif operation == "digest_removed":
+            assessment.pop("assessment_sha256")
+
+        elif operation == "extra_field":
+            assessment["unexpected_field"] = True
+
+        elif operation in (
+            "forged_identity",
+            "forged_identity_rehashed",
+        ):
+            assessment["authority_id"] = "FORGED_AUTHORITY"
+
+            if operation == "forged_identity_rehashed":
+
+                unsigned = dict(assessment)
+
+                unsigned.pop("assessment_sha256")
+
+                encoded = json.dumps(
+                    unsigned,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                    allow_nan=False,
+                ).encode("ascii")
+
+                assessment["assessment_sha256"] = (
+                    hashlib.sha256(encoded).hexdigest()
+                )
+
+        elif operation == "missing_protocol":
+            assessment.pop("protocol")
+
+        elif operation == "invalid_protocol":
+            assessment["protocol"] = "FORGED_PROTOCOL"
+
+        return acquired, provenance, assessment
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_ASSESSMENT_MISMATCH",
+    ):
+        run_bound_authority_case(case)
+
+
+@pytest.mark.parametrize("invalid_value", [
+    float("nan"),
+    float("inf"),
+    object(),
+    b"invalid_bytes",
+])
+def test_bound_authority_assessment_invalid_encoding(
+    bound_authority_case,
+    monkeypatch,
+    invalid_value,
+):
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        assessment = dict(assessment)
+
+        assessment["invalid_field"] = invalid_value
+
+        return acquired, provenance, assessment
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="BOUND_AUTHORITY_ASSESSMENT_ENCODING_INVALID",
+    ):
+        run_bound_authority_case(case)
+
+
+def test_bound_authority_assessment_recomputed_return(
+    bound_authority_case,
+    monkeypatch,
+):
+
+    case = bound_authority_case
+
+    module, _, _ = case
+
+    original = module.acquire_external_authority_provenance
+
+    supplied = []
+
+    def capture(**kwargs):
+
+        acquired, provenance, assessment = original(
+            **kwargs
+        )
+
+        supplied.append(assessment)
+
+        return acquired, provenance, assessment
+
+    monkeypatch.setattr(
+        module,
+        "acquire_external_authority_provenance",
+        capture,
+    )
+
+    _, _, assessment, _, _ = (
+        run_bound_authority_case(case)
+    )
+
+    assert len(supplied) == 1
+
+    assert assessment == supplied[0]
+
+    assert assessment is not supplied[0]
+
+    assert assessment["source_authenticated"] is False
+
+    assert assessment["release_authorized"] is False
+
+
+
+# B45C25D2 - Controlled authority configuration validation.
+
+@pytest.fixture
+def authority_configuration_case(
+    authority_endpoint_binding_case,
+):
+    import hashlib
+
+    module, arguments = authority_endpoint_binding_case
+
+    binding = arguments["binding"]
+
+    configuration = (
+        module.HistoricalAuthorityEndpointConfiguration(
+            configuration_id="CONFIGURATION_TEST",
+            bindings=(binding,),
+        )
+    )
+
+    document = (
+        module.canonical_authority_endpoint_configuration(
+            configuration
+        )
+    )
+
+    resolver_arguments = {
+        "configuration": configuration,
+        "expected_configuration_sha256":
+            hashlib.sha256(document).hexdigest(),
+        "binding_id": binding.binding_id,
+        "authority_id": binding.authority_id,
+        "authority_key_id": binding.authority_key_id,
+        "request": arguments["request"],
+        "registry": arguments["registry"],
+        "assessed_at_utc": arguments["assessed_at_utc"],
+    }
+
+    return module, resolver_arguments
+
+
+def run_authority_configuration_case(
+    case, **changes,
+):
+    module, arguments = case
+
+    return module.resolve_configured_authority_endpoint(
+        **(arguments | changes)
+    )
+
+
+def test_authority_configuration_valid(
+    authority_configuration_case,
+):
+    case = authority_configuration_case
+
+    _, arguments = case
+
+    binding, assessment = (
+        run_authority_configuration_case(case)
+    )
+
+    assert binding == (
+        arguments["configuration"].bindings[0]
+    )
+
+    assert assessment["status"] == (
+        "PRELIMINARY_DECLARED_ENDPOINT_BINDING_RECONCILED"
+    )
+
+    for field in (
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert assessment[field] is False
+
+
+def test_authority_configuration_immutable(
+    authority_configuration_case,
+):
+    from dataclasses import FrozenInstanceError
+
+    _, arguments = authority_configuration_case
+
+    configuration = arguments["configuration"]
+
+    with pytest.raises(FrozenInstanceError):
+        configuration.configuration_id = "ALTERED"
+
+    assert configuration.source_authenticated is False
+
+    assert configuration.release_authorized is False
+
+
+def test_authority_configuration_order_independent(
+    authority_configuration_case,
+):
+    from dataclasses import replace
+
+    module, arguments = authority_configuration_case
+
+    configuration = arguments["configuration"]
+
+    first = configuration.bindings[0]
+
+    second = replace(
+        first,
+        binding_id="SECOND_BINDING",
+        endpoint="https://second.example/key.json",
+    )
+
+    forward = replace(
+        configuration,
+        bindings=(first, second),
+    )
+
+    reverse = replace(
+        configuration,
+        bindings=(second, first),
+    )
+
+    assert (
+        module.canonical_authority_endpoint_configuration(
+            forward
+        )
+        ==
+        module.canonical_authority_endpoint_configuration(
+            reverse
+        )
+    )
+
+
+@pytest.mark.parametrize("operation, reason", [
+    (
+        "invalid_configuration",
+        "AUTHORITY_CONFIGURATION_INVALID",
+    ),
+    (
+        "empty_bindings",
+        "AUTHORITY_CONFIGURATION_BINDINGS_INVALID",
+    ),
+    (
+        "mutable_bindings",
+        "AUTHORITY_CONFIGURATION_BINDINGS_INVALID",
+    ),
+    (
+        "invalid_binding",
+        "AUTHORITY_CONFIGURATION_BINDING_INVALID",
+    ),
+    (
+        "too_many_bindings",
+        "AUTHORITY_CONFIGURATION_BINDINGS_INVALID",
+    ),
+    (
+        "duplicate_id",
+        "AUTHORITY_CONFIGURATION_DUPLICATE_ID",
+    ),
+    (
+        "duplicate_route",
+        "AUTHORITY_CONFIGURATION_DUPLICATE_ROUTE",
+    ),
+])
+def test_authority_configuration_invalid_structure(
+    authority_configuration_case,
+    operation,
+    reason,
+):
+    from dataclasses import replace
+
+    module, arguments = authority_configuration_case
+
+    configuration = arguments["configuration"]
+
+    binding = configuration.bindings[0]
+
+    if operation == "invalid_configuration":
+        configuration = None
+
+    elif operation == "empty_bindings":
+        configuration = replace(
+            configuration, bindings=()
+        )
+
+    elif operation == "mutable_bindings":
+        configuration = replace(
+            configuration, bindings=[binding]
+        )
+
+    elif operation == "invalid_binding":
+        configuration = replace(
+            configuration, bindings=(None,)
+        )
+
+    elif operation == "too_many_bindings":
+        configuration = replace(
+            configuration, bindings=(binding,) * 1025
+        )
+
+    elif operation == "duplicate_id":
+        configuration = replace(
+            configuration,
+            bindings=(binding, binding),
+        )
+
+    elif operation == "duplicate_route":
+        configuration = replace(
+            configuration,
+            bindings=(
+                binding,
+                replace(
+                    binding,
+                    binding_id="SECOND_BINDING",
+                ),
+            ),
+        )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        module.canonical_authority_endpoint_configuration(
+            configuration
+        )
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://authority.example/key.json",
+    "https://user:password@authority.example/key.json",
+    "https://authority.example:8443/key.json",
+    "https://authority.example/key.json?query=1",
+    "https://authority.example/key.json#fragment",
+    "https://authority.example/key.json?",
+    "https://authority.example/key.json#",
+    "https://authority.example/key file.json",
+    "https://authority.example/" + chr(92) + "key.json",
+    "https://authority.example/" + chr(10) + "key.json",
+])
+def test_authority_configuration_invalid_endpoint(
+    authority_configuration_case,
+    endpoint,
+):
+    from dataclasses import replace
+
+    module, arguments = authority_configuration_case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        endpoint=endpoint,
+    )
+
+    configuration = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_CONFIGURATION_ENDPOINT_INVALID",
+    ):
+        module.canonical_authority_endpoint_configuration(
+            configuration
+        )
+
+
+@pytest.mark.parametrize("pin", [
+    None,
+    "invalid",
+    "0" * 64,
+])
+def test_authority_configuration_invalid_pin(
+    authority_configuration_case,
+    pin,
+):
+    case = authority_configuration_case
+
+    module, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_CONFIGURATION_(PIN_INVALID|DIGEST_MISMATCH)",
+    ):
+        run_authority_configuration_case(
+            case,
+            expected_configuration_sha256=pin,
+        )
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    (
+        "binding_id",
+        "UNKNOWN_BINDING",
+        "AUTHORITY_CONFIGURATION_BINDING_UNAVAILABLE",
+    ),
+    (
+        "authority_id",
+        "UNKNOWN_AUTHORITY",
+        "AUTHORITY_CONFIGURATION_IDENTITY_MISMATCH",
+    ),
+    (
+        "authority_key_id",
+        "UNKNOWN_KEY",
+        "AUTHORITY_CONFIGURATION_IDENTITY_MISMATCH",
+    ),
+])
+def test_authority_configuration_unknown_identity(
+    authority_configuration_case,
+    field,
+    value,
+    reason,
+):
+    case = authority_configuration_case
+
+    module, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_authority_configuration_case(
+            case, **{field: value}
+        )
+
+
+def test_authority_configuration_tampered_binding(
+    authority_configuration_case,
+):
+    from dataclasses import replace
+
+    case = authority_configuration_case
+
+    module, arguments = case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        provider_id="UNAPPROVED_PROVIDER",
+    )
+
+    altered = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_CONFIGURATION_DIGEST_MISMATCH",
+    ):
+        run_authority_configuration_case(
+            case, configuration=altered
+        )
+
+
+def test_authority_configuration_unapproved_request(
+    authority_configuration_case,
+):
+    from dataclasses import replace
+
+    case = authority_configuration_case
+
+    module, arguments = case
+
+    request = replace(
+        arguments["request"],
+        endpoint="https://unapproved.example/key.json",
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_authority_configuration_case(
+            case, request=request
+        )
+
+
+def test_authority_configuration_expired_binding(
+    authority_configuration_case,
+):
+    from datetime import timedelta
+
+    case = authority_configuration_case
+
+    module, arguments = case
+
+    binding = arguments["configuration"].bindings[0]
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_BINDING_EXPIRED",
+    ):
+        run_authority_configuration_case(
+            case,
+            assessed_at_utc=(
+                binding.valid_until_utc
+                + timedelta(seconds=1)
+            ),
+        )
+
+
+def test_authority_configuration_invalid_fingerprint(
+    authority_configuration_case,
+):
+    from dataclasses import replace
+
+    module, arguments = authority_configuration_case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        authority_key_fingerprint="invalid",
+    )
+
+    altered = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_CONFIGURATION_FINGERPRINT_INVALID",
+    ):
+        module.canonical_authority_endpoint_configuration(
+            altered
+        )
+
+
+
+# B45C25D4 - Configured acquisition integration tests.
+
+@pytest.fixture
+def configured_authority_case(bound_authority_case):
+    import hashlib
+
+    module, arguments, calls = bound_authority_case
+
+    binding = arguments["binding"]
+
+    configuration = (
+        module.HistoricalAuthorityEndpointConfiguration(
+            configuration_id="CONFIGURED_ACQUISITION_TEST",
+            bindings=(binding,),
+        )
+    )
+
+    document = (
+        module.canonical_authority_endpoint_configuration(
+            configuration
+        )
+    )
+
+    configured_arguments = {
+        "configuration": configuration,
+        "expected_configuration_sha256":
+            hashlib.sha256(document).hexdigest(),
+        "binding_id": binding.binding_id,
+        "authority_id": binding.authority_id,
+        "authority_key_id": binding.authority_key_id,
+        "request": arguments["request"],
+        "registry": arguments["registry"],
+    }
+
+    return module, configured_arguments, calls
+
+
+def run_configured_authority_case(case, **changes):
+
+    module, arguments, _ = case
+
+    return module.acquire_configured_external_authority_provenance(
+        **(arguments | changes)
+    )
+
+
+def test_configured_authority_valid(
+    configured_authority_case,
+):
+    import json
+    import hashlib
+
+    case = configured_authority_case
+
+    _, arguments, calls = case
+
+    acquired, provenance, assessment, configured = (
+        run_configured_authority_case(case)
+    )
+
+    binding = arguments["configuration"].bindings[0]
+
+    assert len(calls) == 1
+
+    assert configured["status"] == (
+        "PRELIMINARY_CONFIGURED_ACQUISITION_RECONCILED"
+    )
+
+    assert configured["configuration_sha256"] == (
+        arguments["expected_configuration_sha256"]
+    )
+
+    assert configured["binding_id"] == binding.binding_id
+
+    assert provenance.provider_id == binding.provider_id
+
+    assert provenance.channel_id == binding.channel_id
+
+    assert acquired.source_reference == binding.endpoint
+
+    assert configured["original_content_sha256"] == (
+        acquired.original_content_sha256
+    )
+
+    assert configured["provenance_assessment_sha256"] == (
+        assessment["assessment_sha256"]
+    )
+
+    assert configured[
+        "declared_configuration_reconciled"
+    ] is True
+
+    assert configured[
+        "independent_configuration_authenticity_verified"
+    ] is False
+
+    unsigned = dict(configured)
+
+    digest = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert digest == hashlib.sha256(encoded).hexdigest()
+
+    for field in (
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert configured[field] is False
+
+
+@pytest.mark.parametrize("field, value", [
+    ("configuration", None),
+    ("expected_configuration_sha256", "0" * 64),
+    ("expected_configuration_sha256", None),
+    ("binding_id", "UNKNOWN_BINDING"),
+    ("authority_id", "UNKNOWN_AUTHORITY"),
+    ("authority_key_id", "UNKNOWN_KEY"),
+    ("registry", None),
+])
+def test_configured_authority_precheck_rejection(
+    configured_authority_case,
+    field,
+    value,
+):
+
+    case = configured_authority_case
+
+    module, _, calls = case
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_configured_authority_case(
+            case, **{field: value}
+        )
+
+    assert len(calls) == 0
+
+
+def test_configured_authority_unapproved_endpoint(
+    configured_authority_case,
+):
+    from dataclasses import replace
+
+    case = configured_authority_case
+
+    module, arguments, calls = case
+
+    request = replace(
+        arguments["request"],
+        endpoint="https://unapproved.example/key.json",
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_configured_authority_case(
+            case, request=request
+        )
+
+    assert len(calls) == 0
+
+
+def test_configured_authority_tampered_configuration(
+    configured_authority_case,
+):
+    from dataclasses import replace
+
+    case = configured_authority_case
+
+    module, arguments, calls = case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        provider_id="UNAPPROVED_PROVIDER",
+    )
+
+    altered = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_CONFIGURATION_DIGEST_MISMATCH",
+    ):
+        run_configured_authority_case(
+            case, configuration=altered
+        )
+
+    assert len(calls) == 0
+
+
+def test_configured_authority_postcheck_rejection(
+    configured_authority_case,
+    monkeypatch,
+):
+
+    case = configured_authority_case
+
+    module, _, calls = case
+
+    original = module.resolve_configured_authority_endpoint
+
+    checks = []
+
+    def reject_second(*args, **kwargs):
+
+        checks.append(1)
+
+        if len(checks) == 2:
+            raise module.HistoricalAcquisitionError(
+                "AUTHORITY_ENDPOINT_BINDING_EXPIRED"
+            )
+
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        module,
+        "resolve_configured_authority_endpoint",
+        reject_second,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="AUTHORITY_ENDPOINT_BINDING_EXPIRED",
+    ):
+        run_configured_authority_case(case)
+
+    assert len(checks) == 2
+
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("invalid_result", [
+    None,
+    (),
+    (None,) * 4,
+    [None] * 5,
+])
+def test_configured_authority_invalid_result(
+    configured_authority_case,
+    monkeypatch,
+    invalid_result,
+):
+
+    case = configured_authority_case
+
+    module, _, _ = case
+
+    monkeypatch.setattr(
+        module,
+        "acquire_bound_external_authority_provenance",
+        lambda **kwargs: invalid_result,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURED_AUTHORITY_RESULT_INVALID",
+    ):
+        run_configured_authority_case(case)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("authority_id", "OTHER_AUTHORITY"),
+    ("authority_key_id", "OTHER_KEY"),
+    ("provider_id", "OTHER_PROVIDER"),
+    ("channel_id", "OTHER_CHANNEL"),
+    ("acquisition_reference", "OTHER_REFERENCE"),
+    ("document_sha256", "0" * 64),
+])
+def test_configured_authority_tampered_provenance(
+    configured_authority_case,
+    monkeypatch,
+    field,
+    value,
+):
+    from dataclasses import replace
+
+    case = configured_authority_case
+
+    module, _, _ = case
+
+    original = (
+        module.acquire_bound_external_authority_provenance
+    )
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment, before, after = (
+            original(**kwargs)
+        )
+
+        provenance = replace(
+            provenance, **{field: value}
+        )
+
+        return acquired, provenance, assessment, before, after
+
+    monkeypatch.setattr(
+        module,
+        "acquire_bound_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURED_AUTHORITY_IDENTITY_MISMATCH",
+    ):
+        run_configured_authority_case(case)
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    (
+        "assessment_sha256",
+        "0" * 64,
+        "CONFIGURED_AUTHORITY_BINDING_DIGEST_MISMATCH",
+    ),
+    (
+        "binding_id",
+        "ALTERED_BINDING",
+        "CONFIGURED_AUTHORITY_BINDING_ASSESSMENT_MISMATCH",
+    ),
+    (
+        "status",
+        "AUTHENTICATED",
+        "CONFIGURED_AUTHORITY_BINDING_STATUS_INVALID",
+    ),
+    (
+        "declared_endpoint_binding_reconciled",
+        False,
+        "CONFIGURED_AUTHORITY_BINDING_UNRECONCILED",
+    ),
+])
+def test_configured_authority_tampered_binding_assessment(
+    configured_authority_case,
+    monkeypatch,
+    field,
+    value,
+    reason,
+):
+
+    case = configured_authority_case
+
+    module, _, _ = case
+
+    original = (
+        module.acquire_bound_external_authority_provenance
+    )
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment, before, after = (
+            original(**kwargs)
+        )
+
+        after = dict(after)
+
+        after[field] = value
+
+        return acquired, provenance, assessment, before, after
+
+    monkeypatch.setattr(
+        module,
+        "acquire_bound_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_configured_authority_case(case)
+
+
+@pytest.mark.parametrize("field", [
+    "independent_authority_verified",
+    "independent_key_pin_verified",
+    "external_provider_authenticated",
+    "external_channel_authenticated",
+    "independent_acquisition_verified",
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+])
+def test_configured_authority_unauthorized_binding_state(
+    configured_authority_case,
+    monkeypatch,
+    field,
+):
+
+    case = configured_authority_case
+
+    module, _, _ = case
+
+    original = (
+        module.acquire_bound_external_authority_provenance
+    )
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment, before, after = (
+            original(**kwargs)
+        )
+
+        after = dict(after)
+
+        after[field] = True
+
+        return acquired, provenance, assessment, before, after
+
+    monkeypatch.setattr(
+        module,
+        "acquire_bound_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURED_AUTHORITY_UNAUTHORIZED_BINDING_STATE",
+    ):
+        run_configured_authority_case(case)
+
+
+@pytest.mark.parametrize("field", [
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+])
+def test_configured_authority_unauthorized_provenance_state(
+    configured_authority_case,
+    monkeypatch,
+    field,
+):
+
+    case = configured_authority_case
+
+    module, _, _ = case
+
+    original = (
+        module.acquire_bound_external_authority_provenance
+    )
+
+    def tampered(**kwargs):
+
+        acquired, provenance, assessment, before, after = (
+            original(**kwargs)
+        )
+
+        assessment = dict(assessment)
+
+        assessment[field] = True
+
+        return acquired, provenance, assessment, before, after
+
+    monkeypatch.setattr(
+        module,
+        "acquire_bound_external_authority_provenance",
+        tampered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURED_AUTHORITY_UNAUTHORIZED_STATE",
+    ):
+        run_configured_authority_case(case)
