@@ -2122,3 +2122,55 @@ and must not be added to its total.
   intratrade risk and scientific validation remain open.
 - No scientific policy activation or trading authorization.
 - A new full project regression remains pending.
+
+
+---
+
+## V10.5 B45C24G2 - External Authority Integration
+- Date: 2026-12-04.
+- Official roadmap phase: 3 - Historical Market Research.
+- Previous checkpoint: B45C23D.
+- Development checkpoint: B45C24F2 PASS.
+- Integrated regression: B45C24G1 PASS.
+- Focused validation: 111/111 passed.
+- Integrated regression: 931 passed across 12 test modules.
+- Regression duration: 337.45 seconds.
+- Protected tracked files: 586 unchanged during regression.
+- Full project regression: NOT PERFORMED.
+- Focused and integrated test counts overlap and must not be added.
+
+### B45C24 focused test coverage
+
+| Component | Passed |
+|---|---:|
+| External authority acquisition | 9 |
+| Temporal security | 4 |
+| External provenance | 15 |
+| V3 input adapter | 24 |
+| Economic integration and trust guards | 55 |
+| Real offline V3 integration | 4 |
+| Total | 111 |
+
+### Integrated regression evidence
+
+- Checkpoint: B45C24G1 PASS.
+- Result: 931 passed, zero failures.
+- Modules: 12.
+- Duration: 337.45 seconds.
+- Report SHA256:
+  7866b95d20c0a754f08cfd5c455adf649015049c9cf58ac60dbf6366c3a49be6
+- Manifest SHA256:
+  7cfa1674c1c35a532dea6388fa0f6ede89e04c1d9f2cb482f57fa196f04da844
+- Regression evidence directory:
+  C:/PhoenixAI_SafeBackups/V105_B45C24G1_20261204_202601_311927
+
+### Mandatory safety state
+
+- SOURCE AUTHENTICATED: FALSE.
+- MODEL ELIGIBLE: FALSE.
+- EXECUTION AUTHORIZED: FALSE.
+- PROMOTION AUTHORIZED: FALSE.
+- POLICY ACTIVATION: NOT PERFORMED.
+- RELEASE AUTHORIZED: FALSE.
+- MT5 connection and DEMO safety gate tests excluded.
+- No trading activation authorized.

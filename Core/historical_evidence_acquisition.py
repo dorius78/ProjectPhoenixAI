@@ -1371,3 +1371,638 @@ class SupervisedHistoricalHTTPSTransport:
                 raise HistoricalAcquisitionError(
                     "HTTPS_SUPERVISOR_CLEANUP_FAILED"
                 ) from cleanup_error
+
+
+
+# B45C24B1 - External authority document acquisition.
+
+def acquire_external_authority_document(
+    *,
+    request,
+    approved_endpoints,
+    registry,
+    authority_id,
+    authority_key_id,
+):
+    """Acquire and reconcile an external authority key document.
+
+    Uses the existing supervised HTTPS transport.
+    Matching a declared root does not independently establish
+    legal identity, key ownership or source authenticity.
+    """
+    from Core.mt5_broker_trust_registry import (
+        HistoricalAuthorityRegistry,
+        canonical_historical_authority_key_document,
+    )
+
+    if type(registry) is not HistoricalAuthorityRegistry:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_REGISTRY_INVALID"
+        )
+
+    validated = validate_external_historical_request(
+        request,
+        approved_endpoints=approved_endpoints,
+    )
+
+    authority_id = _identity(
+        authority_id, "AUTHORITY_ID"
+    )
+
+    authority_key_id = _identity(
+        authority_key_id, "AUTHORITY_KEY_ID"
+    )
+
+    if validated.declared_source_id != authority_id:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_SOURCE_MISMATCH"
+        )
+
+    assessed_at = datetime.now(timezone.utc)
+
+    resolution = registry.resolve(
+        authority_id=authority_id,
+        key_id=authority_key_id,
+        assessed_at_utc=assessed_at,
+    )
+
+    if resolution["status"] != "DECLARED_ROOT_MATCH":
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_ROOT_UNAVAILABLE"
+        )
+
+    authority_root = resolution["root"]
+
+    expected_document = (
+        canonical_historical_authority_key_document(
+            authority_root
+        )
+    )
+
+    expected_digest = hashlib.sha256(
+        expected_document
+    ).hexdigest()
+
+    if validated.expected_content_sha256 is None:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_DIGEST_REQUIRED"
+        )
+
+    if not hmac.compare_digest(
+        validated.expected_content_sha256,
+        expected_digest,
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_EXPECTED_DIGEST_MISMATCH"
+        )
+
+    if validated.max_content_bytes > 65536:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_DOCUMENT_LIMIT"
+        )
+
+    transport = SupervisedHistoricalHTTPSTransport(
+        approved_endpoints=approved_endpoints,
+    )
+
+    acquired = acquire_external_historical_content(
+        request=validated,
+        approved_endpoints=approved_endpoints,
+        transport=transport,
+    )
+
+    if acquired.acquired_at_utc < assessed_at:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_CLOCK_REGRESSION"
+        )
+
+    current_resolution = registry.resolve(
+        authority_id=authority_id,
+        key_id=authority_key_id,
+        assessed_at_utc=acquired.assessed_at_utc,
+    )
+
+    if (
+        current_resolution["status"]
+        != "DECLARED_ROOT_MATCH"
+        or current_resolution["root"] != authority_root
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_ROOT_CHANGED"
+        )
+
+    if not hmac.compare_digest(
+        acquired.original_content,
+        expected_document,
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_AUTHORITY_DOCUMENT_MISMATCH"
+        )
+
+    return acquired
+
+
+
+# B45C24C1 - External authority provenance integration.
+
+def acquire_external_authority_provenance(
+    *,
+    request,
+    approved_endpoints,
+    registry,
+    authority_id,
+    authority_key_id,
+    acquisition_reference,
+    provider_id,
+    channel_id,
+):
+    """Acquire and reconcile declared authority provenance.
+
+    Returns the original acquisition, existing authority
+    provenance contract and preliminary assessment.
+
+    Provider and channel identities remain declarations.
+    No independent source authentication is established.
+    """
+    from Core.mt5_broker_trust_registry import (
+        HistoricalAuthorityRegistry,
+        HistoricalAuthorityAcquisition,
+        canonical_historical_authority_acquisition,
+        canonical_historical_authority_key_document,
+        assess_historical_authority_acquisition,
+    )
+
+    if type(registry) is not HistoricalAuthorityRegistry:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_PROVENANCE_REGISTRY_INVALID"
+        )
+
+    validated = validate_external_historical_request(
+        request,
+        approved_endpoints=approved_endpoints,
+    )
+
+    checked_at = datetime.now(timezone.utc)
+
+    resolution = registry.resolve(
+        authority_id=authority_id,
+        key_id=authority_key_id,
+        assessed_at_utc=checked_at,
+    )
+
+    if resolution["status"] != "DECLARED_ROOT_MATCH":
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_PROVENANCE_ROOT_UNAVAILABLE"
+        )
+
+    authority_root = resolution["root"]
+
+    if (
+        acquisition_reference
+        != authority_root.acquisition_reference
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_PROVENANCE_REFERENCE_MISMATCH"
+        )
+
+    expected_document = (
+        canonical_historical_authority_key_document(
+            authority_root
+        )
+    )
+
+    expected_digest = hashlib.sha256(
+        expected_document
+    ).hexdigest()
+
+    preliminary = HistoricalAuthorityAcquisition(
+        acquisition_id=validated.acquisition_id,
+        authority_id=authority_id,
+        authority_key_id=authority_key_id,
+        authority_key_fingerprint=(
+            authority_root.fingerprint
+        ),
+        acquisition_reference=acquisition_reference,
+        origin="EXTERNAL_DECLARATION",
+        provider_id=provider_id,
+        channel_id=channel_id,
+        document_sha256=expected_digest,
+        acquired_at_utc=checked_at,
+    )
+
+    # Reject malformed provenance before network access.
+    canonical_historical_authority_acquisition(
+        preliminary
+    )
+
+    acquired = acquire_external_authority_document(
+        request=validated,
+        approved_endpoints=approved_endpoints,
+        registry=registry,
+        authority_id=authority_id,
+        authority_key_id=authority_key_id,
+    )
+
+    if type(acquired) is not AcquiredHistoricalContent:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_PROVENANCE_RESULT_INVALID"
+        )
+
+    checked = acquire_historical_content(
+        acquisition_id=acquired.acquisition_id,
+        declared_source_id=acquired.declared_source_id,
+        source_reference=acquired.source_reference,
+        original_content=acquired.original_content,
+        acquired_at_utc=acquired.acquired_at_utc,
+        assessed_at_utc=acquired.assessed_at_utc,
+        expected_content_sha256=expected_digest,
+        max_content_bytes=validated.max_content_bytes,
+    )
+
+    if (
+        checked != acquired
+        or checked.acquisition_id
+        != validated.acquisition_id
+        or checked.declared_source_id != authority_id
+        or checked.source_reference != validated.endpoint
+        or checked.acquired_at_utc < checked_at
+        or checked.original_content != expected_document
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_PROVENANCE_ACQUISITION_MISMATCH"
+        )
+
+    provenance = HistoricalAuthorityAcquisition(
+        acquisition_id=checked.acquisition_id,
+        authority_id=authority_id,
+        authority_key_id=authority_key_id,
+        authority_key_fingerprint=(
+            authority_root.fingerprint
+        ),
+        acquisition_reference=acquisition_reference,
+        origin="EXTERNAL_DECLARATION",
+        provider_id=provider_id,
+        channel_id=channel_id,
+        document_sha256=(
+            checked.original_content_sha256
+        ),
+        acquired_at_utc=checked.acquired_at_utc,
+    )
+
+    assessment = assess_historical_authority_acquisition(
+        provenance,
+        registry=registry,
+        original_content=checked.original_content,
+        assessed_at_utc=checked.assessed_at_utc,
+    )
+
+    if assessment["status"] != (
+        "PRELIMINARY_DECLARED_ACQUISITION_RECONCILED"
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_PROVENANCE_ASSESSMENT_INVALID"
+        )
+
+    for field in (
+        "external_provider_authenticated",
+        "external_channel_authenticated",
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_revocation_status_verified",
+        "trusted_signing_time_verified",
+        "independent_custody_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        if assessment.get(field) is not False:
+            raise HistoricalAcquisitionError(
+                "EXTERNAL_PROVENANCE_UNAUTHORIZED_STATE"
+            )
+
+    return checked, provenance, assessment
+
+
+
+# B45C24D1 - Historical authority provenance V3 bridge.
+
+def prepare_external_authority_v3_inputs(
+    *,
+    acquired,
+    provenance,
+    assessment,
+    authority_registry,
+    authority_attestation,
+    assessed_at_utc,
+):
+    """Prepare existing V3 authority inputs without network access.
+
+    Revalidates declared provenance and chronology.
+    Does not authenticate an independent external authority
+    or authorize economic evidence for operational use.
+    """
+    from Core.mt5_broker_trust_registry import (
+        HistoricalAuthorityRegistry,
+        HistoricalAuthorityAcquisition,
+        HistoricalAuthorityAttestation,
+        assess_historical_authority_acquisition,
+    )
+
+    if type(acquired) is not AcquiredHistoricalContent:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_ACQUISITION_INVALID"
+        )
+
+    if type(provenance) is not HistoricalAuthorityAcquisition:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_PROVENANCE_INVALID"
+        )
+
+    if type(assessment) is not dict:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_ASSESSMENT_INVALID"
+        )
+
+    if type(authority_registry) is not HistoricalAuthorityRegistry:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_REGISTRY_INVALID"
+        )
+
+    if type(authority_attestation) is not HistoricalAuthorityAttestation:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_ATTESTATION_INVALID"
+        )
+
+    checked = acquire_historical_content(
+        acquisition_id=acquired.acquisition_id,
+        declared_source_id=acquired.declared_source_id,
+        source_reference=acquired.source_reference,
+        original_content=acquired.original_content,
+        acquired_at_utc=acquired.acquired_at_utc,
+        assessed_at_utc=acquired.assessed_at_utc,
+        expected_content_sha256=(
+            acquired.expected_content_sha256
+        ),
+        max_content_bytes=65536,
+    )
+
+    if checked != acquired:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_ACQUISITION_REVALIDATION_FAILED"
+        )
+
+    if (
+        checked.expected_digest_matched is not True
+        or checked.expected_content_sha256 is None
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_EXPECTED_DIGEST_REQUIRED"
+        )
+
+    if (
+        provenance.origin != "EXTERNAL_DECLARATION"
+        or provenance.acquisition_id
+        != checked.acquisition_id
+        or provenance.authority_id
+        != checked.declared_source_id
+        or provenance.document_sha256
+        != checked.original_content_sha256
+        or provenance.acquired_at_utc
+        != checked.acquired_at_utc
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_PROVENANCE_BINDING_MISMATCH"
+        )
+
+    previous = assess_historical_authority_acquisition(
+        provenance,
+        registry=authority_registry,
+        original_content=checked.original_content,
+        assessed_at_utc=checked.assessed_at_utc,
+    )
+
+    if assessment != previous:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_ASSESSMENT_MISMATCH"
+        )
+
+    if (
+        provenance.authority_id
+        != authority_attestation.authority_id
+        or provenance.authority_key_id
+        != authority_attestation.authority_key_id
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_ATTESTATION_AUTHORITY_MISMATCH"
+        )
+
+    issued_at = authority_attestation.issued_at_utc
+
+    if (
+        type(issued_at) is not datetime
+        or issued_at.tzinfo is not timezone.utc
+        or type(assessed_at_utc) is not datetime
+        or assessed_at_utc.tzinfo is not timezone.utc
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_TIME_INVALID"
+        )
+
+    if (
+        checked.acquired_at_utc > issued_at
+        or checked.assessed_at_utc > assessed_at_utc
+        or issued_at > assessed_at_utc
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_V3_CHRONOLOGY_INVALID"
+        )
+
+    current = assess_historical_authority_acquisition(
+        provenance,
+        registry=authority_registry,
+        original_content=checked.original_content,
+        assessed_at_utc=assessed_at_utc,
+    )
+
+    for result in (previous, current):
+
+        if result.get("status") != (
+            "PRELIMINARY_DECLARED_ACQUISITION_RECONCILED"
+        ):
+            raise HistoricalAcquisitionError(
+                "EXTERNAL_V3_PROVENANCE_NOT_RECONCILED"
+            )
+
+        for field in (
+            "external_provider_authenticated",
+            "external_channel_authenticated",
+            "independent_acquisition_verified",
+            "independent_authority_verified",
+            "independent_revocation_status_verified",
+            "trusted_signing_time_verified",
+            "independent_custody_verified",
+            "source_authenticated",
+            "model_eligible",
+            "execution_authorized",
+            "promotion_authorized",
+            "release_authorized",
+        ):
+            if result.get(field) is not False:
+                raise HistoricalAcquisitionError(
+                    "EXTERNAL_V3_UNAUTHORIZED_STATE"
+                )
+
+    return {
+        "authority_acquisition": provenance,
+        "authority_key_document": checked.original_content,
+    }
+
+
+
+# B45C24E1 - Integrated external authority economic V3.
+
+def assess_external_authority_economic_evidence_v3(
+    record,
+    *,
+    acquired,
+    provenance,
+    assessment,
+    authority_registry,
+    authority_attestation,
+    assessed_at_utc,
+    **verification_inputs,
+):
+    """Run existing economic V3 with reconciled authority inputs.
+
+    This offline integration preserves preliminary trust status.
+    It cannot independently authenticate an external authority
+    or authorize trading, promotion or release.
+    """
+    from Core.economic_evidence_verifier import (
+        assess_integrated_historical_economic_evidence_v3,
+    )
+
+    import json
+
+    reserved = frozenset({
+        "record",
+        "authority_acquisition",
+        "authority_key_document",
+        "authority_registry",
+        "authority_attestation",
+        "assessed_at_utc",
+    })
+
+    if reserved.intersection(verification_inputs):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_ECONOMIC_V3_RESERVED_INPUT"
+        )
+
+    authority_inputs = prepare_external_authority_v3_inputs(
+        acquired=acquired,
+        provenance=provenance,
+        assessment=assessment,
+        authority_registry=authority_registry,
+        authority_attestation=authority_attestation,
+        assessed_at_utc=assessed_at_utc,
+    )
+
+    result = (
+        assess_integrated_historical_economic_evidence_v3(
+            record,
+            authority_registry=authority_registry,
+            authority_attestation=authority_attestation,
+            assessed_at_utc=assessed_at_utc,
+            **authority_inputs,
+            **verification_inputs,
+        )
+    )
+
+    if type(result) is not dict:
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_ECONOMIC_V3_RESULT_INVALID"
+        )
+
+    if result.get("protocol") != (
+        "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V3"
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_ECONOMIC_V3_PROTOCOL_INVALID"
+        )
+
+    if result.get("status") != (
+        "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_ECONOMIC_V3_STATUS_INVALID"
+        )
+
+    for field in (
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_scope_authority_verified",
+        "independent_key_pin_verified",
+        "independent_revocation_status_verified",
+        "revocation_rollback_protection_verified",
+        "trusted_signing_time_verified",
+        "independent_archive_retrieval_verified",
+        "independent_archive_immutability_verified",
+        "independent_custody_verified",
+        "independent_role_ownership_verified",
+        "source_authority_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        if result.get(field) is not False:
+            raise HistoricalAcquisitionError(
+                "EXTERNAL_ECONOMIC_V3_UNAUTHORIZED_STATE"
+            )
+
+    for field in (
+        "independent_checkpoint_current_verified",
+    ):
+        if field in result and result[field] is not False:
+            raise HistoricalAcquisitionError(
+                "EXTERNAL_ECONOMIC_V3_UNAUTHORIZED_STATE"
+            )
+
+    unsigned = dict(result)
+
+    claimed_digest = unsigned.pop(
+        "assessment_sha256", None
+    )
+
+    if (
+        type(claimed_digest) is not str
+        or len(claimed_digest) != 64
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_ECONOMIC_V3_DIGEST_INVALID"
+        )
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    computed_digest = hashlib.sha256(
+        encoded
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        claimed_digest,
+        computed_digest,
+    ):
+        raise HistoricalAcquisitionError(
+            "EXTERNAL_ECONOMIC_V3_DIGEST_MISMATCH"
+        )
+
+    return result

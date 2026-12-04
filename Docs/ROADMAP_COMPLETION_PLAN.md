@@ -2484,3 +2484,60 @@ requirements, including independent evidence acquisition
 and scientific validation prerequisites.
 
 No DEMO or LIVE execution activation is authorized.
+
+
+---
+
+## V10.5 B45C24G2 - External Authority Integration
+- Date: 2026-12-04.
+- Official roadmap phase: 3 - Historical Market Research.
+- Previous checkpoint: B45C23D.
+- Development checkpoint: B45C24F2 PASS.
+- Integrated regression: B45C24G1 PASS.
+- Focused validation: 111/111 passed.
+- Integrated regression: 931 passed across 12 test modules.
+- Regression duration: 337.45 seconds.
+- Protected tracked files: 586 unchanged during regression.
+- Full project regression: NOT PERFORMED.
+- Focused and integrated test counts overlap and must not be added.
+
+### Roadmap continuity
+
+- All existing roadmap phases and strategic directions are preserved.
+- Phase 3 remains in progress.
+- B45C24 completes preliminary external authority acquisition
+  and economic V3 integration.
+- B45C24 does not complete independent authority authentication.
+- Next development candidate: B45C25.
+- Candidate scope: authority-specific endpoint, provider and channel
+  binding, followed by independently established trust evidence.
+- Reuse existing modules and avoid duplicate acquisition infrastructure.
+- Preserve all existing multi-broker and prop-firm requirements.
+- No new roadmap phase or operational authorization is introduced.
+
+### Remaining limitations and open development
+
+- Independent real-world source authentication is not established.
+- No real external authority provider has been authenticated.
+- Provider and channel identities remain declared.
+- The canonical authority document format is project-specific.
+- Authority-specific independent endpoint and key ownership binding
+  remains to be established.
+- Independent revocation, trusted timestamp and custody acquisition
+  remain open.
+- Independent archive immutability and external rollback protection
+  remain unverified.
+- Semantic extraction and economic evidence binding remain open.
+- Scientific validation and operational release remain unauthorized.
+- No production network acquisition was performed in this block.
+
+### Mandatory safety state
+
+- SOURCE AUTHENTICATED: FALSE.
+- MODEL ELIGIBLE: FALSE.
+- EXECUTION AUTHORIZED: FALSE.
+- PROMOTION AUTHORIZED: FALSE.
+- POLICY ACTIVATION: NOT PERFORMED.
+- RELEASE AUTHORIZED: FALSE.
+- MT5 connection and DEMO safety gate tests excluded.
+- No trading activation authorized.

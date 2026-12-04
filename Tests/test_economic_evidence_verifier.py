@@ -2232,6 +2232,10 @@ _N5_ACQUISITION_CASES = {
 @pytest.mark.parametrize("case", [
     "valid",
     "deterministic_digest",
+    "b45c24_external_valid",
+    "b45c24_external_after_issuance",
+    "b45c24_external_tampered_document",
+    "b45c24_external_invalid_signature",
     "acquisition_wrong_authority",
     "acquisition_after_issuance",
     "acquisition_tampered_document",
@@ -2590,7 +2594,11 @@ def test_b45c18c_integrated_historical_evidence_v3(
             acquisition_reference=(
                 acquired_root.acquisition_reference
             ),
-            origin="SYNTHETIC",
+            origin=(
+                "EXTERNAL_DECLARATION"
+                if case.startswith("b45c24_external_")
+                else "SYNTHETIC"
+            ),
             provider_id="TEST_PROVIDER",
             channel_id="TEST_CHANNEL",
             document_sha256=digest(authority_document),
@@ -2599,7 +2607,10 @@ def test_b45c18c_integrated_historical_evidence_v3(
             ),
         )
 
-        if case == "acquisition_after_issuance":
+        if case in (
+            "acquisition_after_issuance",
+            "b45c24_external_after_issuance",
+        ):
             acquisition = replace(
                 acquisition,
                 acquired_at_utc=(
@@ -2920,7 +2931,10 @@ def test_b45c18c_integrated_historical_evidence_v3(
                     reason="Synthetic approval revocation",
                 )
 
-            if case == "invalid_economic_signature":
+            if case in (
+                "invalid_economic_signature",
+                "b45c24_external_invalid_signature",
+            ):
                 economic_signature = other_private.sign(
                     economic_payload
                 )
@@ -2931,7 +2945,113 @@ def test_b45c18c_integrated_historical_evidence_v3(
 
             checkpoint_options = {}
 
+            def verification_arguments(**options):
+                return dict(
+                        expected_scope=expected,
+                        registry=registry,
+                        journal=journal,
+                        checklists=checklists,
+                        signature=economic_signature,
+                        authority_signature=authority_signature,
+                        responder_registry=responder_registry,
+                        expected_responder_id=responder.authority_id,
+                        expected_responder_key_id=responder.key_id,
+                        expected_responder_fingerprint=responder.fingerprint,
+                        revocation_evidence=revocation,
+                        revocation_signature=revocation_signature,
+                        revocation_store=revocation_store,
+                        max_observation_age_seconds=120,
+                        timestamp_registry=timestamp_registry,
+                        expected_timestamp_authority_id=timestamp_root.authority_id,
+                        expected_timestamp_key_id=timestamp_root.key_id,
+                        expected_timestamp_key_fingerprint=timestamp_root.fingerprint,
+                        economic_timestamp=economic_time,
+                        economic_timestamp_signature=economic_time_signature,
+                        attestation_timestamp=attestation_time,
+                        attestation_timestamp_signature=sign_timestamp(
+                            attestation_time
+                        ),
+                        revocation_timestamp=revocation_time,
+                        revocation_timestamp_signature=sign_timestamp(
+                            revocation_time
+                        ),
+                        max_timestamp_delay_seconds=max_delay,
+                        custodian_registry=custodian_registry,
+                        expected_custodian_id=custodian.authority_id,
+                        expected_custodian_key_id=custodian.key_id,
+                        expected_custodian_fingerprint=custodian.fingerprint,
+                        expected_archive_id="ARCHIVE_A",
+                        expected_archive_object_id="OBJECT_A",
+                        custody_receipt=receipt,
+                        custody_manifest=manifest,
+                        custody_signature=custody_signature,
+                        minimum_retain_until_utc=(
+                            assessed_at + timedelta(days=180)
+                        ),
+                        **checkpoint_options,
+                        **(scope | options),
+                )
+
             def assess(**options):
+
+                if case.startswith("b45c24_external_"):
+
+                    from Core.historical_evidence_acquisition import (
+                        acquire_historical_content,
+                        assess_external_authority_economic_evidence_v3,
+                    )
+
+                    from Core.mt5_broker_trust_registry import (
+                        assess_historical_authority_acquisition,
+                    )
+
+                    acquired_authority = acquire_historical_content(
+                        acquisition_id=acquisition.acquisition_id,
+                        declared_source_id=acquisition.authority_id,
+                        source_reference=(
+                            "https://authority.example/key.json"
+                        ),
+                        original_content=authority_document,
+                        acquired_at_utc=acquisition.acquired_at_utc,
+                        assessed_at_utc=acquisition.acquired_at_utc,
+                        expected_content_sha256=(
+                            acquisition.document_sha256
+                        ),
+                        max_content_bytes=65536,
+                    )
+
+                    provenance_assessment = (
+                        assess_historical_authority_acquisition(
+                            acquisition,
+                            registry=authority_registry,
+                            original_content=authority_document,
+                            assessed_at_utc=(
+                                acquired_authority.assessed_at_utc
+                            ),
+                        )
+                    )
+
+                    if case == "b45c24_external_tampered_document":
+                        acquired_authority = replace(
+                            acquired_authority,
+                            original_content=(
+                                authority_document + b" altered"
+                            ),
+                        )
+
+                    return (
+                        assess_external_authority_economic_evidence_v3(
+                            record,
+                            acquired=acquired_authority,
+                            provenance=acquisition,
+                            assessment=provenance_assessment,
+                            authority_registry=authority_registry,
+                            authority_attestation=attestation,
+                            assessed_at_utc=assessed_at,
+                            **verification_arguments(**options),
+                        )
+                    )
+
                 return (
                     assess_integrated_historical_economic_evidence_v3(
                         record,
@@ -2987,6 +3107,12 @@ def test_b45c18c_integrated_historical_evidence_v3(
                 )
 
             errors = {
+                "b45c24_external_after_issuance":
+                    "EXTERNAL_V3_CHRONOLOGY_INVALID",
+                "b45c24_external_tampered_document":
+                    "ACQUISITION_CONTENT_DIGEST_MISMATCH",
+                "b45c24_external_invalid_signature":
+                    "HISTORICAL_SIGNATURE_VERIFICATION_FAILED",
                 "acquisition_wrong_authority":
                     "HISTORICAL_V3_ACQUISITION_AUTHORITY_MISMATCH",
                 "acquisition_after_issuance":
@@ -3509,6 +3635,18 @@ def test_b45c18c_integrated_historical_evidence_v3(
                 ]["economic"]["subject_sha256"]
 
                 assessment_digest(result)
+
+                if case == "b45c24_external_valid":
+
+                    assert result["acquisition_assessment"][
+                        "external_origin_claimed"
+                    ] is True
+
+                    assert result["acquisition_assessment"][
+                        "source_authenticated"
+                    ] is False
+
+                    assert result["release_authorized"] is False
 
                 if case == "deterministic_digest":
                     assert result == assess()
