@@ -4350,3 +4350,29 @@ Consolidation evidence:
 Next checkpoint: B45C19C - Git consolidation.
 After consolidation, resume the existing official roadmap
 from the verified project state without recreating modules.
+
+
+## Direttiva generale unificata - 4 dicembre 2026
+
+APPROVATA DALL'UTENTE.
+
+L'unica roadmap generale di riferimento e:
+Docs/ROADMAP_COMPLETION_PLAN.md
+
+La sezione iniziale consolida le undici fasi
+ufficiali, la visione quantitativa e predittiva,
+la strategia Binance e l'espansione multi-broker
+e multi-prop firm.
+
+La prima versione stabile mantiene MT5
+come unico adattatore di esecuzione.
+
+Nessun nuovo progetto o roadmap parallela.
+Nessuna duplicazione dei componenti esistenti.
+
+Ultimo checkpoint tecnico: B45C20G1 PASS.
+Prossimo passaggio: B45C20G2.
+
+Consolidamento esclusivamente documentale.
+Nessuna attivazione operativa.
+RELEASE AUTHORIZED: FALSE.

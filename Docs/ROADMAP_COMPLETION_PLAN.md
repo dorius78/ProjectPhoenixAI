@@ -1,3 +1,559 @@
+# PROJECT PHOENIX AI
+# ROADMAP GENERALE UNIFICATA E DEFINITIVA
+
+Data di approvazione: 4 dicembre 2026.
+Versione di sviluppo al consolidamento: V10.5.
+Stato: APPROVATA DALL'UTENTE.
+
+## 1. Autorita del documento
+
+Questo documento costituisce l'unica roadmap generale
+di riferimento per PROJECT PHOENIX AI.
+
+Consolida la roadmap storica, il lavoro realizzato,
+le direttive quantitative, istituzionali e predittive,
+la strategia Binance e la direttiva multi-broker
+e multi-prop firm del 4 dicembre 2026.
+
+Le undici fasi ufficiali, le dipendenze tecniche,
+i checkpoint raggiunti e le decisioni approvate
+rimangono preservati.
+
+Lo storico sottostante conserva valore documentale
+e probatorio. Eventuali precedenti indicazioni
+strategiche incompatibili con questa sezione
+sono superate esclusivamente nel relativo ambito.
+
+Nessun checkpoint tecnico viene dichiarato completato
+per effetto del presente consolidamento.
+
+## 2. Visione definitiva
+
+Realizzare una piattaforma professionale di trading
+autonomo, quantitativo, istituzionale e predittivo,
+scientificamente validata, multi-broker,
+multi-prop firm, multi-asset e multi-timeframe.
+
+Principi fondamentali:
+
+- Un solo progetto.
+- Un solo Phoenix Brain.
+- Una sola roadmap ufficiale.
+- Un solo sistema decisionale.
+- Un solo sistema centralizzato di gestione del rischio.
+- Un solo sistema di validazione scientifica.
+- Un solo sistema di apprendimento controllato.
+- Una infrastruttura modulare di esecuzione.
+- Dati, evidenze e contabilita centralizzati.
+- Autorizzazioni esplicite e revocabili.
+- Capacita di decidere BUY, SELL oppure NO TRADE.
+
+La redditivita deve essere dimostrata con risultati
+misurabili e non presunta sulla base dei test software.
+
+## 3. Architettura generale
+
+Fonti dati e provider
+-> Market Research e Market Scanner
+-> Phoenix Brain e Decision Engine
+-> Supervisor e Devil's Advocate
+-> Scientific Validation e Risk Management
+-> Trading Guard e autorizzazioni
+-> Execution Engine
+-> Adattatori degli intermediari
+-> Contabilita, monitoraggio e Learning Engine.
+
+La separazione dei componenti non autorizza
+la duplicazione della logica decisionale,
+economica, contabile o di rischio.
+
+Il feedback del Learning Engine non puo modificare
+autonomamente regole di sicurezza o autorizzazioni.
+
+## 4. FASE 1 - Trade Lifecycle
+
+Obiettivo: ciclo completo e riconciliato delle operazioni.
+
+- Trade Manager e Trade Builder.
+- Position Controller e Position Monitor.
+- Exit Manager: SL, TP, break-even e trailing stop.
+- Portfolio Manager e contabilita.
+- Database e journal persistenti.
+- Identita univoca di intermediario, conto e posizione.
+- Riconciliazione di ordini, deal e chiusure.
+- Prevenzione degli ordini duplicati.
+- Gestione degli esiti incerti e delle esecuzioni parziali.
+- Recovery dopo crash, disconnessioni e riavvii.
+- Isolamento dei conti ed esposizione aggregata.
+
+Accettazione: nessuna contabilizzazione senza evidenze
+sufficienti; integrita, idempotenza e recovery verificati.
+
+## 5. FASE 2 - Paper Trading
+
+Obiettivo: simulazione completa senza capitale reale.
+
+- Paper Trading Engine.
+- Conti ordinari e profili prop firm.
+- FTMO Challenge, Verification e Funded Account.
+- Dimensionamento monetario e limiti di rischio.
+- Spread, commissioni, swap, finanziamenti e slippage.
+- Margini, valute e specifiche degli strumenti.
+- Contabilita netta e statistiche.
+- Simulazione dei futuri profili multi-broker.
+
+Accettazione: comportamento riproducibile,
+economicamente coerente e rispettoso dei profili.
+
+## 6. FASE 3 - Historical Market Research
+
+Obiettivo: ricerca quantitativa e validazione scientifica.
+
+- Acquisizione, normalizzazione e conservazione dati.
+- Provider multipli e controllo della provenienza.
+- Backtest con condizioni economiche realistiche.
+- Economic Model ed Economic Evidence Verifier.
+- Autenticazione indipendente delle fonti.
+- Identita e proprieta delle chiavi.
+- Revoche persistenti e protezione dal rollback.
+- Timestamp affidabili e custodia delle evidenze.
+- Continuita degli archivi e verifica indipendente.
+- Validazione OOS e walk-forward.
+- Stress test economici e temporali.
+- Regimi di mercato e analisi statistica.
+- Microstruttura, Order Flow, Order Book e liquidita.
+- News e sentiment.
+- Binance REST e WebSocket inizialmente read-only.
+
+Preservare il protocollo scientifico gia approvato,
+incluse soglie, baseline CASH/NO TRADE, costi,
+intervalli di confidenza, drawdown, robustezza,
+controllo dell'overfitting e confronti multipli.
+
+Accettazione: evidenze autentiche e risultati
+riproducibili secondo il protocollo approvato.
+
+## 7. FASE 4 - Autonomous Market Scanner
+
+Obiettivo: individuazione autonoma delle opportunita.
+
+- Analisi multi-timeframe.
+- EMA, SMA, RSI, MACD, ATR, ADX e Bollinger.
+- BOS, CHoCH, FVG, Order Block e Liquidity Sweep.
+- Trend, volatilita, liquidita e correlazioni.
+- News, sentiment e regimi di mercato.
+- Ranking delle opportunita.
+- Normalizzazione multi-provider e multi-asset.
+
+Profilo iniziale approvato:
+EURUSD, GBPUSD, USDJPY, XAUUSD e BTCUSD.
+H4 principale e D1 di contesto.
+
+Accettazione: selezione motivata e riproducibile,
+con rifiuto dei dati insufficienti o non validi.
+
+## 8. FASE 5 - Autonomous Decision Engine
+
+Obiettivo: decisioni centralizzate del Phoenix Brain.
+
+- Phoenix Brain e Signal Manager.
+- Decisioni BUY, SELL e NO TRADE.
+- Confidence e gestione dei conflitti.
+- Analisi quantitativa, probabilistica e predittiva.
+- Selezione della strategia per regime.
+- Preparazione delle proposte operative.
+- Futuro routing tra intermediari approvati.
+
+Accettazione: decisioni motivate, tracciabili
+e subordinate ai controlli di sicurezza.
+
+## 9. FASE 6 - Supervisor / Devil's Advocate
+
+Obiettivo: revisione critica delle decisioni.
+
+- Supervisor e Devil's Advocate.
+- Trading Guard e Risk Manager.
+- Controlli individuali e globali.
+- Rischio aggregato tra conti e intermediari.
+- Correlazioni ed esposizioni.
+- News Guard e Session Guard.
+- Veto operativo e controllo autorizzazioni.
+- Arresto di emergenza per conto e globale.
+- Blocco per evidenze insufficienti.
+
+Accettazione: nessuna decisione puo aggirare
+limiti di rischio, restrizioni o gate.
+
+## 10. FASE 7 - Strategy Discovery
+
+Obiettivo: ricerca e selezione delle strategie.
+
+- Strategy Discovery e Strategy Registry.
+- Strategy Validator e ranking quantitativo.
+- Compatibilita con regimi, strumenti e profili.
+- Validazione specifica per intermediario.
+- Robustezza e controllo dell'overfitting.
+- Promozione, sospensione e revoca controllate.
+- Monitoraggio del deterioramento delle prestazioni.
+
+Accettazione: nessuna promozione sulla sola base
+di un backtest positivo; nessun trasferimento
+automatico della validazione tra intermediari.
+
+## 11. FASE 8 - MT5 DEMO
+
+Obiettivo: integrazione operativa dimostrativa autorizzata.
+
+- MT5 Broker ed Expert Advisor.
+- Identita del conto e autenticazione broker.
+- Specifiche effettive degli strumenti.
+- Aperture, chiusure e sincronizzazione.
+- FTMO Risk e restrizioni contrattuali.
+- Qualita dell'esecuzione.
+- Riconciliazione e recovery.
+- Registro centralizzato delle controparti.
+- Futuri profili DEMO multi-broker.
+
+Preservare integralmente le protezioni FTMO.
+Finestra news: 15 minuti prima e 15 minuti dopo,
+applicabile a tutte le fasi FTMO.
+
+Accettazione: ciclo DEMO autorizzato e verificato
+end-to-end, senza violazioni dei limiti applicabili.
+
+## 12. FASE 9 - Learning Engine
+
+Obiettivo: apprendimento controllato.
+
+- Apprendimento storico e operativo.
+- Analisi degli errori e dei pattern.
+- Feedback delle strategie.
+- Apprendimento dei regimi.
+- Registro e versionamento delle modifiche.
+- Monitoraggio del deterioramento.
+- Rivalidazione scientifica e rollback.
+
+Accettazione: miglioramenti misurabili,
+riproducibili e subordinati a nuova validazione.
+
+## 13. FASE 10 - Machine Learning / Optimization
+
+Obiettivo: capacita predittive avanzate.
+
+- Modelli statistici e probabilistici.
+- Machine Learning e feature engineering.
+- Ottimizzazione e validazione dei parametri.
+- Confronto con modelli di riferimento.
+- Protezione dalla sovraottimizzazione.
+- Model Registry e versionamento.
+- Modelli multi-mercato e interpretabilita.
+
+Accettazione: miglioramento fuori campione
+dimostrato al netto dei costi e del rischio.
+
+## 14. FASE 11 - MT5 LIVE
+
+Obiettivo: operativita reale esclusivamente autorizzata.
+
+- Live Trading Engine.
+- Release Gate e autorizzazione esplicita.
+- Strategie, conti e intermediari approvati.
+- Monitoraggio operativo e contabilita.
+- Arresto di emergenza e recovery.
+- Dashboard centralizzata.
+- Futuri adattatori multi-broker e multi-prop firm.
+- Future esecuzioni Crypto e Futures autorizzate.
+
+Accettazione: operativita riconciliata,
+monitorata e sottoposta a controlli permanenti.
+
+Il completamento del software non comporta
+automaticamente l'attivazione del trading reale.
+
+## 15. Strategia multi-broker e multi-prop firm
+
+La prima versione stabile mantiene un solo
+adattatore di esecuzione MT5.
+
+L'espansione successiva riutilizza le fasi ufficiali
+senza creare una seconda roadmap.
+
+Priorita 1: consolidamento attuale MT5 e FTMO.
+
+Priorita 2: estensione MT5.
+Candidati broker:
+Pepperstone EU, Tickmill Europe, IC Markets EU,
+Admirals Europe.
+
+Candidati prop firm:
+The5ers, FundedNext, FXIFY, Alpha Capital Group,
+FundingPips, E8 Markets, Audacity Capital.
+
+Priorita 3: espansione quantitativa e istituzionale.
+Interactive Brokers, Darwinex e Darwinex Zero.
+
+Priorita 4: espansione API e multi-asset.
+eToro, Saxo e IG.
+
+Priorita 5: Crypto e Futures.
+Binance, Topstep ed eventuali ulteriori candidati.
+
+Binance puo essere anticipato in Market Research
+esclusivamente per acquisizione dati read-only
+tramite REST e WebSocket.
+
+Tutti gli intermediari sono candidati da verificare.
+Nessuna approvazione automatica.
+The5ers richiede verifica del software proprietario.
+Darwinex richiede verifica del conto e della piattaforma.
+
+## 16. Registro centralizzato delle controparti
+
+Collocazione: fasi 3, 8 e 11.
+
+Registrare per ciascuna controparte:
+
+- Denominazione commerciale e ragione sociale.
+- Sede legale, giurisdizione e registrazione societaria.
+- Autorita competente e licenza quando applicabile.
+- Autorizzazione a prestare servizi in Italia.
+- Dominio ufficiale verificato.
+- Segregazione dei fondi.
+- Protezione dal saldo negativo.
+- Sistema di compensazione applicabile.
+- Solidita finanziaria documentabile.
+- Affidabilita dei pagamenti.
+- Sanzioni e segnalazioni ufficiali.
+- Compatibilita con EA, API e trading automatico.
+- Restrizioni contrattuali.
+- Fonti ufficiali, ultima verifica e scadenza.
+- Stato di approvazione.
+
+Classificazioni:
+
+WHITELIST: approvazione documentata.
+GREYLIST: verifiche incomplete.
+BLACKLIST: esclusione documentata.
+SUSPENDED: sospensione temporanea.
+REVOKED: autorizzazione revocata.
+
+Distinguere broker regolamentati, prop firm
+con trading simulato ed exchange.
+
+Non confondere registrazione commerciale e licenza.
+Non trasferire autorizzazioni tra societa di un gruppo.
+Non approvare sulla base di pubblicita o recensioni.
+
+Il registro crittografico esistente e il registro
+delle controparti hanno ambiti di fiducia distinti.
+
+## 17. Profili operativi e rischio centralizzato
+
+Collocazione: fasi 1, 2, 6, 8 e 11.
+
+Profili:
+
+- Conto ordinario DEMO e LIVE.
+- Prop firm Challenge e Verification.
+- Prop firm Funded Account.
+- Conto quantitativo con allocazione di capitale.
+- Futures.
+- Crypto Spot.
+- Derivati specificamente autorizzati.
+
+Ogni profilo deve gestire capitale, valuta, leva,
+margini, dimensionamento, volumi minimi e massimi,
+tick size, tick value, spread, commissioni, swap,
+finanziamenti, slippage, sessioni, weekend,
+news, perdita giornaliera e complessiva,
+perdite consecutive, consistenza, esposizione
+e correlazioni.
+
+Le regole FTMO non si applicano automaticamente
+agli altri profili.
+
+La presenza di piu conti non deve consentire
+l'aggiramento dei limiti globali di rischio.
+
+## 18. Mercati e identita degli strumenti
+
+Collocazione: fasi 2, 3, 4, 8 e 11.
+
+Mercati obiettivo:
+
+Forex, materie prime, indici, criptovalute,
+azioni, ETF, Futures, obbligazioni e opzioni.
+
+Le opzioni richiedono validazione specifica.
+
+Distinguere strumenti reali, CFD e derivati.
+Non assumere equivalenza economica tra simboli.
+Validare ogni contratto secondo le specifiche
+effettive dell'intermediario.
+
+## 19. Selezione futura dell'intermediario
+
+Collocazione: fasi 5, 6, 8 e 11.
+
+Confrontare esclusivamente controparti approvate:
+
+- Sicurezza e disponibilita dello strumento.
+- Qualita dei dati e liquidita.
+- Spread, commissioni e costi complessivi.
+- Slippage e qualita dell'esecuzione.
+- Margini e restrizioni.
+- Rischio complessivo.
+- Compatibilita della strategia validata.
+
+Routing automatico subordinato ad autorizzazioni
+preventive e controlli espliciti.
+
+Nessun trasferimento automatico di fondi
+senza specifica approvazione.
+
+## 20. Sicurezza multi-conto
+
+Collocazione: fasi 1, 6, 8 e 11.
+
+- Identita univoca di broker e conto.
+- Separazione DEMO e LIVE.
+- Isolamento delle credenziali.
+- Protezione delle chiavi API.
+- Permessi minimi necessari.
+- Divieto di prelievo API quando configurabile.
+- Sincronizzazione e riconciliazione.
+- Prevenzione degli ordini duplicati.
+- Gestione delle disconnessioni.
+- Gestione delle esecuzioni parziali.
+- Verifica delle risposte del broker.
+- Arresto di emergenza individuale e globale.
+- Revoca delle autorizzazioni.
+- Tracciabilita completa delle decisioni.
+
+## 21. Dashboard e infrastruttura continuativa
+
+Componente trasversale alle undici fasi.
+
+Dashboard centralizzata per mercati, Phoenix Brain,
+posizioni, portfolio, rischio, prop firm,
+registro controparti, backtest, validazione,
+learning, performance, sicurezza e report.
+
+Predisporre esecuzione continuativa su VPS
+o infrastruttura equivalente, con monitoraggio,
+backup, recovery e notifiche delle anomalie.
+
+## 22. Gate obbligatori
+
+- Controparte verificata e approvata.
+- Conto e profilo autorizzati.
+- Dati ed evidenze validati.
+- Strategia scientificamente validata.
+- Paper Trading superato.
+- DEMO autorizzata e validata.
+- Controlli di rischio superati.
+- Autorizzazione esplicita al LIVE.
+
+L'approvazione di un gate non implica quella
+degli altri. Nessun apprendimento puo aggirarli.
+
+## 23. Metodo definitivo di sviluppo
+
+Leggere Master State e roadmap ufficiale.
+Verificare Git e checkpoint effettivo.
+Identificare moduli esistenti e riutilizzabili.
+Non ricreare componenti equivalenti.
+Non ripetere audit senza motivazione tecnica.
+Non introdurre fasi o milestone arbitrarie.
+
+Prima delle future estensioni:
+matrice requisito/modulo/stato/fase/dipendenze/
+impatto/test/priorita/approvazione.
+
+Backup verificato prima delle modifiche.
+Sviluppo manuale assistito da ChatGPT.
+Comandi PowerShell completi.
+Passi brevi, attendendo output e approvazione.
+Nessun Codex o Copilot.
+Preservare tutte le modifiche locali.
+Nessun git pull, reset, clean o git add .
+Nessuna modifica diretta a main.
+
+Cartella esclusiva: C:/ProjectPhoenixAI.
+Repository: dorius78/ProjectPhoenixAI.
+Nessuna copia OneDrive o ambiente Trial.
+
+Consolidare localmente e su GitHub.
+Aggiornare Test Registry soltanto con evidenze reali.
+
+## 24. Stato al consolidamento
+
+Ultimo checkpoint tecnico: B45C20G1 PASS.
+Prossimo passaggio tecnico: B45C20G2.
+
+Registro persistente delle revoche implementato.
+Integrazione crittografica implementata.
+Protezione revoche fuori ordine implementata.
+Integrazione V3 implementata.
+22 casi di test predisposti.
+Esecuzione dei nuovi test ancora pendente.
+
+Restano aperte la validazione funzionale V3,
+la stabilita delle ricevute, il binding delle identita,
+l'autenticazione indipendente delle fonti,
+la continuita indipendente degli archivi,
+l'integrazione scientifica e gli altri gate storici.
+
+Ultima regressione generale B44:
+2533 passed, zero failed.
+
+B45C19:
+404 passaggi cumulativi di test mirati.
+Non costituiscono una nuova regressione generale.
+
+MODE=DEMO.
+MT5_DEMO_TRADING_ENABLED=False.
+InpEnableTrading=false.
+STRATEGY_VALIDATION_POLICY=None.
+
+SOURCE AUTHENTICATED: FALSE.
+MODEL ELIGIBLE: FALSE.
+EXECUTION AUTHORIZED: FALSE.
+PROMOTION AUTHORIZED: FALSE.
+RELEASE AUTHORIZED: FALSE.
+
+Nessuna connessione reale non autorizzata.
+Nessuna credenziale reale.
+Nessun ordine reale.
+Nessuna attivazione automatica di strategie o policy.
+
+Escludere dai test offline:
+Tests/test_mt5_connection.py
+Tests/test_demo_safety_gate.py
+
+## 25. Direttiva finale
+
+UN SOLO PROGETTO.
+UN SOLO PHOENIX BRAIN.
+UNA SOLA ROADMAP UFFICIALE.
+PIU INTERMEDIARI FINANZIARI.
+SICUREZZA E RISCHIO CENTRALIZZATI.
+VALIDAZIONE SCIENTIFICA.
+APPRENDIMENTO CONTROLLATO.
+
+Continuare dal checkpoint effettivo.
+Non ricominciare il programma.
+
+---
+
+# STORICO INTEGRALE DELLA ROADMAP PRECEDENTE
+
+Lo storico seguente e conservato senza cancellazioni.
+I checkpoint e le evidenze tecniche restano validi
+nel loro ambito originario.
+
+---
+
 # PROJECT PHOENIX AI — Piano di completamento della roadmap
 
 Data revisione: 21/11/2026

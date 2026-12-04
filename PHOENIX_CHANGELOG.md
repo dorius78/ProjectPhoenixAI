@@ -1190,3 +1190,17 @@ Development files:
 - `Tests/test_historical_authority.py`
 
 Authorization remains disabled.
+
+
+## 2026-12-04 - Roadmap generale unificata
+
+- Approvazione della roadmap generale definitiva.
+- Consolidamento delle undici fasi ufficiali.
+- Integrazione della visione multi-broker,
+  multi-prop firm, quantitativa e predittiva.
+- Preservazione dello storico precedente.
+- Nessuna modifica al codice operativo.
+- Nessuna nuova evidenza di test dichiarata.
+- Checkpoint tecnico invariato: B45C20G1 PASS.
+- Prossimo passaggio tecnico: B45C20G2.
+- Release authorization: FALSE.
