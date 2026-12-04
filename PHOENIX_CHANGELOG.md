@@ -1153,3 +1153,40 @@ Previous manifests and evidence preserved.
 Focused regression: 128 passed, zero failed.
 Independent authentication and custody remain pending.
 No model promotion, policy activation or release authorization.
+
+
+## V10.5 B45C19 - Historical Authority Integration
+
+Date: 2026-12-04
+
+Added:
+- Historical authority registry and signed attestations.
+- V2 authority-bound historical evidence integration.
+- Authority acquisition, revocation, timestamp and custody
+  assessments.
+- V3 integrated historical evidence assessment.
+- Focused authority and cross-component integration tests.
+
+Preserved:
+- Existing V1 and V2 verification contracts.
+- Economic evidence store and audit journal.
+- Trading safety settings.
+- Existing scientific validation policy.
+- Official roadmap structure.
+
+Validation:
+- 404 cumulative focused test passes.
+- V3 integration: 27 passed.
+- Full offline regression not repeated.
+
+Development files:
+- `Core/economic_evidence_verifier.py`
+- `Core/mt5_broker_trust_registry.py`
+- `Tests/test_economic_evidence_verifier.py`
+- `Tests/test_historical_authority_acquisition.py`
+- `Tests/test_historical_authority_revocation.py`
+- `Tests/test_historical_authority_timestamp.py`
+- `Tests/test_historical_authority_custody.py`
+- `Tests/test_historical_authority.py`
+
+Authorization remains disabled.

@@ -4282,3 +4282,71 @@ TRADING AUTHORIZATION: NOT GRANTED.
 
 Resume from B45C7 after consolidation.
 Do not repeat completed development or introduce a new roadmap.
+
+
+## V10.5 B45C19 - Historical Authority Integration
+
+Date: 2026-12-04
+
+Development checkpoint: B45C18C3 PASS.
+Consolidation checkpoint: B45C19A PASS.
+
+Completed:
+- Declared historical authority root registry.
+- Signed authority attestations.
+- Integrated historical economic evidence verifier V2.
+- Declared authority acquisition and key-document reconciliation.
+- Signed declared revocation evidence.
+- Declared timestamp evidence with subject and signature binding.
+- Declared custody receipts and canonical archive manifests.
+- Integrated historical economic evidence verifier V3.
+- Three signed timestamp bindings.
+- Five distinct cryptographic role keys.
+- Cross-component identity, content and chronology reconciliation.
+- Deterministic assessment digests.
+- Preservation of V1 and V2.
+
+Validation:
+- 404 cumulative focused test passes across eight reports.
+- V3 integration: 27 passed, 116 deselected.
+- No new full offline regression performed.
+- Backup manifest: 25 verified files.
+
+Development files:
+- `Core/economic_evidence_verifier.py`
+- `Core/mt5_broker_trust_registry.py`
+- `Tests/test_economic_evidence_verifier.py`
+- `Tests/test_historical_authority_acquisition.py`
+- `Tests/test_historical_authority_revocation.py`
+- `Tests/test_historical_authority_timestamp.py`
+- `Tests/test_historical_authority_custody.py`
+- `Tests/test_historical_authority.py`
+
+Outstanding limitations:
+
+- Independent external acquisition: NOT VERIFIED.
+- Independent authority and key ownership: NOT VERIFIED.
+- Independent revocation status: NOT VERIFIED.
+- Persistent revocation rollback protection: NOT VERIFIED.
+- Trusted external signing time: NOT VERIFIED.
+- Independent archive retrieval and immutability: NOT VERIFIED.
+- Independent custody: NOT VERIFIED.
+- Source authentication: FALSE.
+- Model eligibility: FALSE.
+- Scientific policy activation: NOT PERFORMED.
+- Execution, promotion and release authorization: FALSE.
+
+
+The integrated V3 remains preliminary and offline.
+It does not establish independent external trust.
+No trading activation or scientific policy activation occurred.
+
+Branch: fix/mt5-sync-safety-20261031
+Pre-consolidation HEAD: de30ffba862124099439c6b2c5a79cefd64ee501
+
+Consolidation evidence:
+`C:\PhoenixAI_SafeBackups\V105_B45C19A_CONSOLIDATION_20261204_092434_712125\B45C19A_CHECKPOINT.json`
+
+Next checkpoint: B45C19C - Git consolidation.
+After consolidation, resume the existing official roadmap
+from the verified project state without recreating modules.

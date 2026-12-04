@@ -1759,3 +1759,43 @@ Remaining requirements:
 - Full offline regression before release assessment.
 
 No policy activation or trading authorization.
+
+
+## V10.5 B45C19 - Historical Authority Integration
+
+Date: 2026-12-04
+
+Implementation progress record only.
+Existing roadmap phases, ordering and priorities remain unchanged.
+
+Completed within the historical economic evidence work:
+- Declared authority registry and signed attestations.
+- V2 authority-bound integration.
+- Acquisition, revocation, timestamp and custody components.
+- V3 cross-component reconciliation.
+- 404 cumulative focused test passes.
+
+Historical evidence remains preliminary.
+This checkpoint does not close independent source
+authentication or authorize model eligibility.
+
+Outstanding acceptance gates:
+
+- Independent external acquisition: NOT VERIFIED.
+- Independent authority and key ownership: NOT VERIFIED.
+- Independent revocation status: NOT VERIFIED.
+- Persistent revocation rollback protection: NOT VERIFIED.
+- Trusted external signing time: NOT VERIFIED.
+- Independent archive retrieval and immutability: NOT VERIFIED.
+- Independent custody: NOT VERIFIED.
+- Source authentication: FALSE.
+- Model eligibility: FALSE.
+- Scientific policy activation: NOT PERFORMED.
+- Execution, promotion and release authorization: FALSE.
+
+
+No roadmap phase is declared complete solely on the basis
+of this checkpoint.
+
+Continue from the existing official roadmap after
+B45C19 Git consolidation.

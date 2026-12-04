@@ -1940,3 +1940,49 @@ C:/PhoenixAI_SafeBackups/V105_B45D1B_END_DAY_20261203_233029_7815905
 
 No MT5 connection tests or demo safety gate tests performed.
 No policy activation or release authorization.
+
+
+## V10.5 B45C19 - Historical Authority Integration
+
+Date: 2026-12-04
+
+Verified focused test evidence:
+
+- B45C12A2_AUTHORITY: 34 passed
+- B45C12A_REGRESSION: 128 passed
+- B45C12B3_V2: 22 passed
+- B45C14C2_ACQUISITION: 31 passed
+- B45C15B_REVOCATION: 50 passed
+- B45C16B_TIMESTAMP: 56 passed
+- B45C17B_CUSTODY: 56 passed
+- B45C18C3_V3: 27 passed
+
+Cumulative test passes: 404.
+Reports verified: 8.
+Full offline regression: NOT PERFORMED.
+
+The cumulative count represents separate test executions.
+It is not a count of unique tests or a new full-suite result.
+
+V3 validation includes:
+- Valid integrated evidence.
+- Deterministic assessment digest.
+- Acquisition identity and document mismatch.
+- Revoked, unknown and stale declared status.
+- Timestamp subject mismatch and duplicate identifiers.
+- Invalid timestamp and custody signatures.
+- Archive scope and manifest mismatch.
+- Insufficient retention and invalid chronology.
+- Shared role keys.
+- Missing or revoked journal approval.
+- Invalid economic signature.
+
+The economic timestamp-after-acquisition test currently
+exercises the earlier maximum-delay rejection.
+Direct coverage of the final V3 acquisition-time condition
+is not established by that case.
+
+Consolidation manifest:
+`C:\PhoenixAI_SafeBackups\V105_B45C19A_CONSOLIDATION_20261204_092434_712125\B45C19A_CHECKPOINT.json`
+
+Release authorization: FALSE.

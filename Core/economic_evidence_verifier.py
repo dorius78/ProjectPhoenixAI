@@ -1418,3 +1418,758 @@ def assess_integrated_historical_economic_evidence(
     )
 
     return result
+
+def assess_integrated_historical_economic_evidence_v2(
+    record,
+    *,
+    expected_scope,
+    registry,
+    journal,
+    checklists,
+    broker_id,
+    server_id,
+    account_profile_id,
+    key_id,
+    signed_at_utc,
+    assessed_at_utc,
+    original_content,
+    signature,
+    authority_registry,
+    authority_attestation,
+    authority_signature,
+):
+    """Integrate V1 evidence with a declared authority attestation.
+
+    This remains preliminary evidence. Independent trust anchor
+    acquisition, revocation, trusted time and custody are not
+    established by this assessment.
+    """
+    import hashlib
+    import hmac
+    import json
+
+    from Core.mt5_broker_trust_registry import (
+        assess_historical_authority_attestation,
+    )
+
+    v1 = assess_integrated_historical_economic_evidence(
+        record,
+        expected_scope=expected_scope,
+        registry=registry,
+        journal=journal,
+        checklists=checklists,
+        broker_id=broker_id,
+        server_id=server_id,
+        account_profile_id=account_profile_id,
+        key_id=key_id,
+        signed_at_utc=signed_at_utc,
+        assessed_at_utc=assessed_at_utc,
+        original_content=original_content,
+        signature=signature,
+    )
+
+    assessed_at = _as_utc(
+        assessed_at_utc, "assessed_at_utc"
+    )
+
+    authority = assess_historical_authority_attestation(
+        authority_attestation,
+        registry=authority_registry,
+        signature=authority_signature,
+        assessed_at_utc=assessed_at,
+    )
+
+    if (
+        authority["status"]
+        != "DECLARED_AUTHORITY_SIGNATURE_VALID"
+    ):
+        raise ValueError("HISTORICAL_AUTHORITY_NOT_VALID")
+
+    bindings = (
+        ("source_id", expected_scope.source_id),
+        ("broker_id", expected_scope.broker_id),
+        ("server_id", expected_scope.server_id),
+        ("account_profile_id",
+         expected_scope.account_profile_id),
+        ("canonical_symbol",
+         expected_scope.canonical_symbol),
+        ("broker_symbol", expected_scope.broker_symbol),
+        ("evidence_type", expected_scope.evidence_type),
+        ("source_key_id", expected_scope.key_id),
+    )
+
+    for field, expected in bindings:
+        if authority[field] != expected:
+            raise ValueError(
+                "HISTORICAL_AUTHORITY_SCOPE_MISMATCH:"
+                + field
+            )
+
+    if not hmac.compare_digest(
+        authority["source_key_fingerprint"],
+        expected_scope.key_fingerprint,
+    ):
+        raise ValueError(
+            "HISTORICAL_AUTHORITY_KEY_PIN_MISMATCH"
+        )
+
+    if not hmac.compare_digest(
+        authority["source_key_fingerprint"],
+        v1["signature_assessment"]["key_fingerprint"],
+    ):
+        raise ValueError(
+            "HISTORICAL_AUTHORITY_ACTUAL_KEY_MISMATCH"
+        )
+
+    target_start = _as_utc(
+        expected_scope.target_start_utc,
+        "target_start_utc",
+    )
+
+    target_end = _as_utc(
+        expected_scope.target_end_utc,
+        "target_end_utc",
+    )
+
+    if not (
+        authority_attestation.target_start_utc
+        <= target_start
+        < target_end
+        <= authority_attestation.target_end_utc
+    ):
+        raise ValueError(
+            "HISTORICAL_AUTHORITY_PERIOD_NOT_COVERED"
+        )
+
+    v1_payload = dict(v1)
+    v1_digest = v1_payload.pop("assessment_sha256")
+
+    def canonical_digest(payload):
+        return hashlib.sha256(
+            json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("ascii")
+        ).hexdigest()
+
+    if not hmac.compare_digest(
+        v1_digest,
+        canonical_digest(v1_payload),
+    ):
+        raise ValueError(
+            "HISTORICAL_V1_ASSESSMENT_DIGEST_MISMATCH"
+        )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V2",
+        "status":
+            "PRELIMINARY_AUTHORITY_BOUND_EVIDENCE",
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+        "target_period": (
+            target_start.isoformat(),
+            target_end.isoformat(),
+        ),
+        "assessed_at_utc": assessed_at.isoformat(),
+        "v1_assessment": v1,
+        "v1_assessment_sha256": v1_digest,
+        "authority_assessment": authority,
+        "authority_attestation_sha256":
+            authority["attestation_sha256"],
+        "authority_assessment_sha256":
+            canonical_digest(authority),
+        "declared_authority_signature_verified": True,
+        "declared_authority_scope_matched": True,
+        "declared_authority_key_pin_matched": True,
+        "declared_authority_period_covered": True,
+        "independent_acquisition_verified": False,
+        "independent_authority_verified": False,
+        "independent_scope_authority_verified": False,
+        "independent_key_pin_verified": False,
+        "independent_revocation_status_verified": False,
+        "source_authority_verified": False,
+        "source_authenticated": False,
+        "trusted_signing_time_verified": False,
+        "independent_custody_verified": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    result["assessment_sha256"] = canonical_digest(result)
+
+    return result
+
+
+
+def assess_integrated_historical_economic_evidence_v3(
+    record,
+    *,
+    expected_scope,
+    registry,
+    journal,
+    checklists,
+    broker_id,
+    server_id,
+    account_profile_id,
+    key_id,
+    signed_at_utc,
+    assessed_at_utc,
+    original_content,
+    signature,
+    authority_registry,
+    authority_attestation,
+    authority_signature,
+    authority_acquisition,
+    authority_key_document,
+    responder_registry,
+    expected_responder_id,
+    expected_responder_key_id,
+    expected_responder_fingerprint,
+    revocation_evidence,
+    revocation_signature,
+    max_observation_age_seconds,
+    timestamp_registry,
+    expected_timestamp_authority_id,
+    expected_timestamp_key_id,
+    expected_timestamp_key_fingerprint,
+    economic_timestamp,
+    economic_timestamp_signature,
+    attestation_timestamp,
+    attestation_timestamp_signature,
+    revocation_timestamp,
+    revocation_timestamp_signature,
+    max_timestamp_delay_seconds,
+    custodian_registry,
+    expected_custodian_id,
+    expected_custodian_key_id,
+    expected_custodian_fingerprint,
+    expected_archive_id,
+    expected_archive_object_id,
+    custody_receipt,
+    custody_manifest,
+    custody_signature,
+    minimum_retain_until_utc,
+):
+    """Integrate declared historical evidence without granting trust.
+
+    All assessments are recomputed from original inputs.
+    Independent external authentication remains mandatory
+    before model eligibility or operational authorization.
+    """
+    import hashlib
+    import hmac
+    import json
+
+    from Core.mt5_broker_trust_registry import (
+        assess_historical_authority_acquisition,
+        assess_historical_authority_revocation,
+        assess_historical_authority_timestamp,
+        assess_historical_authority_custody,
+        canonical_historical_authority_attestation,
+        canonical_historical_authority_revocation,
+        historical_signed_subject_sha256,
+    )
+
+    def digest(payload):
+        return hashlib.sha256(
+            json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("ascii")
+        ).hexdigest()
+
+    def require_equal(actual, expected, reason):
+        if actual != expected:
+            raise ValueError(reason)
+
+    def verify_assessment(result, expected_status):
+        require_equal(
+            result["status"],
+            expected_status,
+            "HISTORICAL_V3_COMPONENT_STATUS_INVALID",
+        )
+
+        unsigned = dict(result)
+        declared = unsigned.pop("assessment_sha256")
+
+        if not hmac.compare_digest(
+            declared,
+            digest(unsigned),
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_COMPONENT_DIGEST_MISMATCH"
+            )
+
+        for field in (
+            "source_authenticated",
+            "model_eligible",
+            "execution_authorized",
+            "promotion_authorized",
+            "release_authorized",
+        ):
+            if result.get(field) is not False:
+                raise ValueError(
+                    "HISTORICAL_V3_UNEXPECTED_AUTHORIZATION:"
+                    + field
+                )
+
+        return declared
+
+    assessed_at = _as_utc(
+        assessed_at_utc, "assessed_at_utc"
+    )
+
+    signed_at = _as_utc(
+        signed_at_utc, "signed_at_utc"
+    )
+
+    acquired_at = _as_utc(
+        record.acquired_at_utc, "acquired_at_utc"
+    )
+
+    v2 = assess_integrated_historical_economic_evidence_v2(
+        record,
+        expected_scope=expected_scope,
+        registry=registry,
+        journal=journal,
+        checklists=checklists,
+        broker_id=broker_id,
+        server_id=server_id,
+        account_profile_id=account_profile_id,
+        key_id=key_id,
+        signed_at_utc=signed_at,
+        assessed_at_utc=assessed_at,
+        original_content=original_content,
+        signature=signature,
+        authority_registry=authority_registry,
+        authority_attestation=authority_attestation,
+        authority_signature=authority_signature,
+    )
+
+    v2_digest = verify_assessment(
+        v2,
+        "PRELIMINARY_AUTHORITY_BOUND_EVIDENCE",
+    )
+
+    authority = v2["authority_assessment"]
+
+    authority_identity = (
+        authority["authority_id"],
+        authority["authority_key_id"],
+        authority["authority_key_fingerprint"],
+    )
+
+    acquisition = assess_historical_authority_acquisition(
+        authority_acquisition,
+        registry=authority_registry,
+        original_content=authority_key_document,
+        assessed_at_utc=assessed_at,
+    )
+
+    acquisition_digest = verify_assessment(
+        acquisition,
+        "PRELIMINARY_DECLARED_ACQUISITION_RECONCILED",
+    )
+
+    require_equal(
+        (
+            acquisition["authority_id"],
+            acquisition["authority_key_id"],
+            acquisition["authority_key_fingerprint"],
+        ),
+        authority_identity,
+        "HISTORICAL_V3_ACQUISITION_AUTHORITY_MISMATCH",
+    )
+
+    if (
+        authority_acquisition.acquired_at_utc
+        > authority_attestation.issued_at_utc
+    ):
+        raise ValueError(
+            "HISTORICAL_V3_AUTHORITY_ACQUIRED_AFTER_ISSUANCE"
+        )
+
+    revocation = assess_historical_authority_revocation(
+        revocation_evidence,
+        authority_registry=authority_registry,
+        responder_registry=responder_registry,
+        expected_responder_id=expected_responder_id,
+        expected_responder_key_id=expected_responder_key_id,
+        expected_responder_fingerprint=(
+            expected_responder_fingerprint
+        ),
+        signature=revocation_signature,
+        assessed_at_utc=assessed_at,
+        max_observation_age_seconds=(
+            max_observation_age_seconds
+        ),
+    )
+
+    revocation_digest = verify_assessment(
+        revocation,
+        "PRELIMINARY_DECLARED_GOOD_STATUS",
+    )
+
+    require_equal(
+        (
+            revocation["authority_id"],
+            revocation["authority_key_id"],
+            revocation["authority_key_fingerprint"],
+        ),
+        authority_identity,
+        "HISTORICAL_V3_REVOCATION_AUTHORITY_MISMATCH",
+    )
+
+    if (
+        revocation_evidence.observed_at_utc
+        < authority_attestation.issued_at_utc
+    ):
+        raise ValueError(
+            "HISTORICAL_V3_REVOCATION_PRECEDES_ATTESTATION"
+        )
+
+    source_resolution = registry.resolve(
+        source_id=record.source,
+        key_id=key_id,
+        server_id=server_id,
+        now=signed_at,
+    )
+
+    if source_resolution.status != "DECLARED_KEY_MATCH":
+        raise ValueError(source_resolution.reason)
+
+    source_key = source_resolution.record
+
+    require_equal(
+        source_key.fingerprint,
+        expected_scope.key_fingerprint,
+        "HISTORICAL_V3_SOURCE_PIN_MISMATCH",
+    )
+
+    authority_resolution = authority_registry.resolve(
+        authority_id=authority_identity[0],
+        key_id=authority_identity[1],
+        assessed_at_utc=assessed_at,
+    )
+
+    if (
+        authority_resolution["status"]
+        != "DECLARED_ROOT_MATCH"
+    ):
+        raise ValueError(authority_resolution["reason"])
+
+    authority_root = authority_resolution["root"]
+
+    require_equal(
+        authority_root.fingerprint,
+        authority_identity[2],
+        "HISTORICAL_V3_AUTHORITY_PIN_MISMATCH",
+    )
+
+    responder_resolution = responder_registry.resolve(
+        authority_id=expected_responder_id,
+        key_id=expected_responder_key_id,
+        assessed_at_utc=assessed_at,
+    )
+
+    if (
+        responder_resolution["status"]
+        != "DECLARED_ROOT_MATCH"
+    ):
+        raise ValueError(responder_resolution["reason"])
+
+    responder_root = responder_resolution["root"]
+
+    require_equal(
+        responder_root.fingerprint,
+        expected_responder_fingerprint,
+        "HISTORICAL_V3_RESPONDER_PIN_MISMATCH",
+    )
+
+    economic_payload = canonical_historical_economic_payload(
+        record,
+        broker_id=broker_id,
+        server_id=server_id,
+        account_profile_id=account_profile_id,
+        key_id=key_id,
+        signed_at_utc=signed_at,
+        original_content=original_content,
+    )
+
+    attestation_payload = (
+        canonical_historical_authority_attestation(
+            authority_attestation
+        )
+    )
+
+    revocation_payload = (
+        canonical_historical_authority_revocation(
+            revocation_evidence
+        )
+    )
+
+    signature_assessment = v2[
+        "v1_assessment"
+    ]["signature_assessment"]
+
+    require_equal(
+        hashlib.sha256(economic_payload).hexdigest(),
+        signature_assessment["payload_sha256"],
+        "HISTORICAL_V3_ECONOMIC_PAYLOAD_MISMATCH",
+    )
+
+    require_equal(
+        hashlib.sha256(signature).hexdigest(),
+        signature_assessment["signature_sha256"],
+        "HISTORICAL_V3_ECONOMIC_SIGNATURE_MISMATCH",
+    )
+
+    require_equal(
+        hashlib.sha256(attestation_payload).hexdigest(),
+        authority["attestation_sha256"],
+        "HISTORICAL_V3_ATTESTATION_PAYLOAD_MISMATCH",
+    )
+
+    require_equal(
+        hashlib.sha256(authority_signature).hexdigest(),
+        authority["signature_sha256"],
+        "HISTORICAL_V3_ATTESTATION_SIGNATURE_MISMATCH",
+    )
+
+    require_equal(
+        hashlib.sha256(revocation_payload).hexdigest(),
+        revocation["evidence_sha256"],
+        "HISTORICAL_V3_REVOCATION_PAYLOAD_MISMATCH",
+    )
+
+    require_equal(
+        hashlib.sha256(revocation_signature).hexdigest(),
+        revocation["signature_sha256"],
+        "HISTORICAL_V3_REVOCATION_SIGNATURE_MISMATCH",
+    )
+
+    timestamp_inputs = (
+        (
+            "economic",
+            economic_timestamp,
+            economic_timestamp_signature,
+            "HISTORICAL_ECONOMIC_SIGNATURE",
+            record.evidence_id,
+            economic_payload,
+            signature,
+            source_key.public_key_bytes,
+            signed_at,
+        ),
+        (
+            "attestation",
+            attestation_timestamp,
+            attestation_timestamp_signature,
+            "AUTHORITY_ATTESTATION",
+            authority_attestation.attestation_id,
+            attestation_payload,
+            authority_signature,
+            authority_root.public_key_bytes,
+            authority_attestation.issued_at_utc,
+        ),
+        (
+            "revocation",
+            revocation_timestamp,
+            revocation_timestamp_signature,
+            "AUTHORITY_REVOCATION",
+            revocation_evidence.evidence_id,
+            revocation_payload,
+            revocation_signature,
+            responder_root.public_key_bytes,
+            revocation_evidence.issued_at_utc,
+        ),
+    )
+
+    timestamps = {}
+    timestamp_digests = {}
+
+    for (
+        role,
+        evidence,
+        time_signature,
+        subject_type,
+        subject_id,
+        subject_payload,
+        subject_signature,
+        subject_public_key,
+        subject_signed_at,
+    ) in timestamp_inputs:
+
+        result = assess_historical_authority_timestamp(
+            evidence,
+            timestamp_registry=timestamp_registry,
+            expected_timestamp_authority_id=(
+                expected_timestamp_authority_id
+            ),
+            expected_timestamp_key_id=(
+                expected_timestamp_key_id
+            ),
+            expected_timestamp_key_fingerprint=(
+                expected_timestamp_key_fingerprint
+            ),
+            expected_subject_type=subject_type,
+            expected_subject_id=subject_id,
+            subject_payload=subject_payload,
+            subject_signature=subject_signature,
+            subject_public_key=subject_public_key,
+            subject_signed_at_utc=subject_signed_at,
+            timestamp_signature=time_signature,
+            assessed_at_utc=assessed_at,
+            max_timestamp_delay_seconds=(
+                max_timestamp_delay_seconds
+            ),
+        )
+
+        timestamp_digests[role] = verify_assessment(
+            result,
+            "PRELIMINARY_DECLARED_TIMESTAMP_BOUND",
+        )
+
+        timestamps[role] = result
+
+    timestamp_ids = {
+        result["timestamp_id"]
+        for result in timestamps.values()
+    }
+
+    if len(timestamp_ids) != 3:
+        raise ValueError(
+            "HISTORICAL_V3_DUPLICATE_TIMESTAMP_ID"
+        )
+
+    custody = assess_historical_authority_custody(
+        custody_receipt,
+        custodian_registry=custodian_registry,
+        expected_custodian_id=expected_custodian_id,
+        expected_custodian_key_id=expected_custodian_key_id,
+        expected_custodian_fingerprint=(
+            expected_custodian_fingerprint
+        ),
+        expected_archive_id=expected_archive_id,
+        expected_archive_object_id=expected_archive_object_id,
+        expected_evidence_id=record.evidence_id,
+        original_content=original_content,
+        subject_payload=economic_payload,
+        subject_signature=signature,
+        producer_public_key=source_key.public_key_bytes,
+        original_manifest=custody_manifest,
+        receipt_signature=custody_signature,
+        assessed_at_utc=assessed_at,
+        minimum_retain_until_utc=minimum_retain_until_utc,
+    )
+
+    custody_digest = verify_assessment(
+        custody,
+        "PRELIMINARY_DECLARED_CUSTODY_RECEIPT_BOUND",
+    )
+
+    require_equal(
+        custody["document_sha256"],
+        record.original_content_sha256,
+        "HISTORICAL_V3_CUSTODY_DOCUMENT_MISMATCH",
+    )
+
+    require_equal(
+        custody["signed_subject_sha256"],
+        historical_signed_subject_sha256(
+            economic_payload,
+            signature,
+        ),
+        "HISTORICAL_V3_CUSTODY_SUBJECT_MISMATCH",
+    )
+
+    require_equal(
+        custody["signed_subject_sha256"],
+        timestamps["economic"]["subject_sha256"],
+        "HISTORICAL_V3_TIMESTAMP_CUSTODY_MISMATCH",
+    )
+
+    if not (
+        signed_at
+        <= custody_receipt.deposited_at_utc
+        <= assessed_at
+    ):
+        raise ValueError(
+            "HISTORICAL_V3_CUSTODY_CHRONOLOGY_INVALID"
+        )
+
+    if economic_timestamp.timestamped_at_utc > acquired_at:
+        raise ValueError(
+            "HISTORICAL_V3_ECONOMIC_TIMESTAMP_AFTER_ACQUISITION"
+        )
+
+    fingerprints = {
+        "source": source_key.fingerprint,
+        "authority": authority_root.fingerprint,
+        "responder": responder_root.fingerprint,
+        "timestamp": expected_timestamp_key_fingerprint,
+        "custodian": custody["custodian_key_fingerprint"],
+    }
+
+    if len(set(fingerprints.values())) != 5:
+        raise ValueError(
+            "HISTORICAL_V3_ROLE_KEYS_NOT_SEPARATE"
+        )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V3",
+        "status":
+            "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE",
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+        "target_period": v2["target_period"],
+        "assessed_at_utc": assessed_at.isoformat(),
+        "v2_assessment": v2,
+        "v2_assessment_sha256": v2_digest,
+        "acquisition_assessment": acquisition,
+        "acquisition_assessment_sha256": acquisition_digest,
+        "revocation_assessment": revocation,
+        "revocation_assessment_sha256": revocation_digest,
+        "timestamp_assessments": timestamps,
+        "timestamp_assessment_sha256": timestamp_digests,
+        "custody_assessment": custody,
+        "custody_assessment_sha256": custody_digest,
+        "declared_role_key_fingerprints": fingerprints,
+        "declared_authority_provenance_reconciled": True,
+        "declared_authority_revocation_reconciled": True,
+        "declared_timestamp_chain_reconciled": True,
+        "declared_custody_reconciled": True,
+        "declared_cross_component_chronology_valid": True,
+        "declared_role_keys_separate": True,
+        "declared_original_materials_reconciled": True,
+        "independent_acquisition_verified": False,
+        "independent_authority_verified": False,
+        "independent_scope_authority_verified": False,
+        "independent_key_pin_verified": False,
+        "independent_revocation_status_verified": False,
+        "revocation_rollback_protection_verified": False,
+        "trusted_signing_time_verified": False,
+        "independent_archive_retrieval_verified": False,
+        "independent_archive_immutability_verified": False,
+        "independent_custody_verified": False,
+        "independent_role_ownership_verified": False,
+        "source_authority_verified": False,
+        "source_authenticated": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    result["assessment_sha256"] = digest(result)
+
+    return result
