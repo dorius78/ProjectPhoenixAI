@@ -2215,3 +2215,66 @@ Integrated and focused test results overlap.
 Do not add 150 again to the 1081 integrated tests.
 
 Release authorized: FALSE.
+
+
+## B45C26 CONSOLIDATION - 2026-12-04
+
+
+Version: V10.5
+Roadmap phase: 3 - Historical Market Research.
+Official roadmap: 11 existing phases preserved.
+Development baseline: B45C25E3.
+Baseline HEAD: d4ac0448b33b8962f67ebd2c8f92503ea7348493.
+
+B45C26 integrated regression: PASS.
+13 test modules; 1378 collected; 1378 passed.
+Previous integrated baseline: 1081 tests.
+New B45C26 tests: 297, included in the 1378 total.
+Elapsed regression time: 379.63 seconds.
+Workspace integrity: 588 files unchanged during G1.
+
+Evidence:
+C:/PhoenixAI_SafeBackups/V105_B45C26G1_20261204_211739_387824
+
+PYTEST_REPORT SHA256:
+c5297361a46a4e0a7c3cd51e99c5d22b3926cb35ef094ac266a7ba1b0a9a1128
+
+MANIFEST SHA256:
+02b250aee577248b47821de56224b7eabe0cc0c59265a60b161c63752625bc37
+
+B45C26 focused test breakdown:
+
+| Component | Passed |
+|---|---:|
+| Configuration authorization contract | 46 |
+| Ed25519 signature verification | 31 |
+| Declared trust anchor verification | 64 |
+| Persistent revision store | 61 |
+| Integrated configuration registration | 53 |
+| Registered external acquisition | 42 |
+| Total new tests | 297 |
+
+The focused tests are included in the integrated 1378-test
+regression and must not be added again to that total.
+
+Validation used synthetic cryptographic keys, temporary
+databases and simulated external authority transport for
+the new acquisition integration tests.
+
+G1: 1378/1378 PASS.
+G2: documentation consolidation only.
+G3: commit and remote synchronization pending.
+
+Safety state:
+
+- SOURCE AUTHENTICATED: FALSE
+- MODEL ELIGIBLE: FALSE
+- EXECUTION AUTHORIZED: FALSE
+- PROMOTION AUTHORIZED: FALSE
+- POLICY ACTIVATION: NOT PERFORMED
+- RELEASE AUTHORIZED: FALSE
+
+MT5 connection tests and DEMO safety gate tests not selected.
+No real external acquisition.
+No trading authorization.
+Scientific validation policy remains unchanged.

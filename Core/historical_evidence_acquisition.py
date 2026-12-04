@@ -3125,3 +3125,1760 @@ def acquire_configured_external_authority_provenance(
         assessment,
         configuration_assessment,
     )
+
+
+
+# B45C26A - Historical authority configuration authorization.
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalAuthorityConfigurationAuthorization:
+
+    authorization_id: str
+
+    configuration_id: str
+
+    configuration_sha256: str
+
+    signer_id: str
+
+    signer_key_id: str
+
+    signer_key_fingerprint: str
+
+    revision: int
+
+    issued_at_utc: datetime
+
+    valid_from_utc: datetime
+
+    valid_until_utc: datetime
+
+    @property
+    def independent_configuration_authenticity_verified(self):
+        return False
+
+    @property
+    def source_authenticated(self):
+        return False
+
+    @property
+    def model_eligible(self):
+        return False
+
+    @property
+    def execution_authorized(self):
+        return False
+
+    @property
+    def promotion_authorized(self):
+        return False
+
+    @property
+    def release_authorized(self):
+        return False
+
+
+def canonical_authority_configuration_authorization(
+    authorization,
+):
+
+    import json
+    import re
+
+    if type(authorization) is not (
+        HistoricalAuthorityConfigurationAuthorization
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_INVALID"
+        )
+
+    for field in (
+        "authorization_id",
+        "configuration_id",
+        "signer_id",
+        "signer_key_id",
+    ):
+
+        _identity(
+            getattr(authorization, field),
+            field.upper(),
+        )
+
+    for field in (
+        "configuration_sha256",
+        "signer_key_fingerprint",
+    ):
+
+        value = getattr(authorization, field)
+
+        if (
+            type(value) is not str
+            or re.fullmatch(
+                r"[0-9a-f]{64}",
+                value,
+            ) is None
+        ):
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_AUTHORIZATION_DIGEST_INVALID"
+            )
+
+    revision = authorization.revision
+
+    if (
+        type(revision) is not int
+        or not 1 <= revision <= 9223372036854775807
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_REVISION_INVALID"
+        )
+
+    issued = _utc(
+        authorization.issued_at_utc,
+        "ISSUED_AT",
+    )
+
+    valid_from = _utc(
+        authorization.valid_from_utc,
+        "VALID_FROM",
+    )
+
+    valid_until = _utc(
+        authorization.valid_until_utc,
+        "VALID_UNTIL",
+    )
+
+    if not issued <= valid_from < valid_until:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_CHRONOLOGY_INVALID"
+        )
+
+    payload = {
+        "protocol":
+            "PHX_HISTORICAL_AUTHORITY_CONFIGURATION_AUTHORIZATION_V1",
+        "authorization_id":
+            authorization.authorization_id,
+        "configuration_id":
+            authorization.configuration_id,
+        "configuration_sha256":
+            authorization.configuration_sha256,
+        "signer_id":
+            authorization.signer_id,
+        "signer_key_id":
+            authorization.signer_key_id,
+        "signer_key_fingerprint":
+            authorization.signer_key_fingerprint,
+        "revision":
+            revision,
+        "issued_at_utc":
+            issued.isoformat(timespec="microseconds"),
+        "valid_from_utc":
+            valid_from.isoformat(timespec="microseconds"),
+        "valid_until_utc":
+            valid_until.isoformat(timespec="microseconds"),
+    }
+
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+def reconcile_authority_configuration_authorization(
+    authorization,
+    *,
+    configuration,
+    assessed_at_utc,
+):
+
+    import json
+
+    authorization_document = (
+        canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    configuration_document = (
+        canonical_authority_endpoint_configuration(
+            configuration
+        )
+    )
+
+    configuration_digest = hashlib.sha256(
+        configuration_document
+    ).hexdigest()
+
+    if (
+        authorization.configuration_id
+        != configuration.configuration_id
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_ID_MISMATCH"
+        )
+
+    if not hmac.compare_digest(
+        authorization.configuration_sha256,
+        configuration_digest,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_DIGEST_MISMATCH"
+        )
+
+    assessed = _utc(
+        assessed_at_utc,
+        "ASSESSED_AT",
+    )
+
+    if not (
+        authorization.valid_from_utc
+        <= assessed
+        <= authorization.valid_until_utc
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_OUTSIDE_VALIDITY"
+        )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_CONFIGURATION_AUTHORIZATION_ASSESSMENT_V1",
+        "status":
+            "PRELIMINARY_CONFIGURATION_AUTHORIZATION_RECONCILED",
+        "authorization_id":
+            authorization.authorization_id,
+        "authorization_sha256":
+            hashlib.sha256(
+                authorization_document
+            ).hexdigest(),
+        "configuration_id":
+            configuration.configuration_id,
+        "configuration_sha256":
+            configuration_digest,
+        "signer_id":
+            authorization.signer_id,
+        "signer_key_id":
+            authorization.signer_key_id,
+        "signer_key_fingerprint":
+            authorization.signer_key_fingerprint,
+        "revision":
+            authorization.revision,
+        "assessed_at_utc":
+            assessed.isoformat(timespec="microseconds"),
+        "declared_configuration_authorization_reconciled":
+            True,
+        "configuration_signature_verified":
+            False,
+        "independent_signer_identity_verified":
+            False,
+        "independent_signer_key_ownership_verified":
+            False,
+        "independent_configuration_authenticity_verified":
+            False,
+        "configuration_rollback_protection_verified":
+            False,
+        "source_authenticated":
+            False,
+        "model_eligible":
+            False,
+        "execution_authorized":
+            False,
+        "promotion_authorized":
+            False,
+        "release_authorized":
+            False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result
+
+
+
+# B45C26C1 - Configuration authorization signature verification.
+
+
+def verify_authority_configuration_authorization_signature(
+    authorization,
+    *,
+    configuration,
+    signer_public_key,
+    signature,
+    assessed_at_utc,
+):
+
+    import json
+
+    from cryptography.exceptions import InvalidSignature
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PublicKey,
+    )
+
+    preliminary = (
+        reconcile_authority_configuration_authorization(
+            authorization,
+            configuration=configuration,
+            assessed_at_utc=assessed_at_utc,
+        )
+    )
+
+    if (
+        type(signer_public_key) is not bytes
+        or len(signer_public_key) != 32
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_SIGNER_PUBLIC_KEY_INVALID"
+        )
+
+    if (
+        type(signature) is not bytes
+        or len(signature) != 64
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_SIGNATURE_INVALID"
+        )
+
+    signer_fingerprint = hashlib.sha256(
+        signer_public_key
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        signer_fingerprint,
+        authorization.signer_key_fingerprint,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_SIGNER_FINGERPRINT_MISMATCH"
+        )
+
+    authorization_document = (
+        canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    document_digest = hashlib.sha256(
+        authorization_document
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        document_digest,
+        preliminary["authorization_sha256"],
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_DOCUMENT_MISMATCH"
+        )
+
+    try:
+
+        public_key = Ed25519PublicKey.from_public_bytes(
+            signer_public_key
+        )
+
+        public_key.verify(
+            signature,
+            authorization_document,
+        )
+
+    except InvalidSignature as exc:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_SIGNATURE_REJECTED"
+        ) from exc
+
+    except (TypeError, ValueError) as exc:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_SIGNER_KEY_REJECTED"
+        ) from exc
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_CONFIGURATION_SIGNATURE_ASSESSMENT_V1",
+        "status":
+            "PRELIMINARY_DECLARED_CONFIGURATION_SIGNATURE_VALID",
+        "authorization_id":
+            authorization.authorization_id,
+        "authorization_sha256":
+            document_digest,
+        "configuration_id":
+            authorization.configuration_id,
+        "configuration_sha256":
+            authorization.configuration_sha256,
+        "signer_id":
+            authorization.signer_id,
+        "signer_key_id":
+            authorization.signer_key_id,
+        "signer_key_fingerprint":
+            signer_fingerprint,
+        "signature_algorithm":
+            "Ed25519",
+        "signature_sha256":
+            hashlib.sha256(signature).hexdigest(),
+        "revision":
+            authorization.revision,
+        "issued_at_utc":
+            authorization.issued_at_utc.isoformat(
+                timespec="microseconds"
+            ),
+        "valid_from_utc":
+            authorization.valid_from_utc.isoformat(
+                timespec="microseconds"
+            ),
+        "valid_until_utc":
+            authorization.valid_until_utc.isoformat(
+                timespec="microseconds"
+            ),
+        "assessed_at_utc":
+            preliminary["assessed_at_utc"],
+        "authorization_assessment_sha256":
+            preliminary["assessment_sha256"],
+        "declared_configuration_authorization_reconciled":
+            True,
+        "configuration_signature_verified":
+            True,
+        "declared_signer_fingerprint_matched":
+            True,
+        "trusted_signer_key_verified":
+            False,
+        "independent_signer_identity_verified":
+            False,
+        "independent_signer_key_ownership_verified":
+            False,
+        "independent_configuration_authenticity_verified":
+            False,
+        "configuration_rollback_protection_verified":
+            False,
+        "source_authenticated":
+            False,
+        "model_eligible":
+            False,
+        "execution_authorized":
+            False,
+        "promotion_authorized":
+            False,
+        "release_authorized":
+            False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result
+
+
+
+# B45C26D1 - Dedicated configuration trust anchor.
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalAuthorityConfigurationTrustAnchor:
+
+    anchor_id: str
+
+    signer_id: str
+
+    signer_key_id: str
+
+    signer_public_key: bytes
+
+    signer_key_fingerprint: str
+
+    configuration_id: str
+
+    purpose: str
+
+    valid_from_utc: datetime
+
+    valid_until_utc: datetime
+
+    @property
+    def independent_anchor_authenticity_verified(self):
+        return False
+
+    @property
+    def independent_signer_identity_verified(self):
+        return False
+
+    @property
+    def source_authenticated(self):
+        return False
+
+    @property
+    def release_authorized(self):
+        return False
+
+
+def canonical_authority_configuration_trust_anchor(
+    anchor,
+):
+
+    import json
+    import re
+
+    if type(anchor) is not (
+        HistoricalAuthorityConfigurationTrustAnchor
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_INVALID"
+        )
+
+    for field in (
+        "anchor_id",
+        "signer_id",
+        "signer_key_id",
+        "configuration_id",
+    ):
+
+        _identity(
+            getattr(anchor, field),
+            field.upper(),
+        )
+
+    if (
+        type(anchor.purpose) is not str
+        or anchor.purpose !=
+        "HISTORICAL_AUTHORITY_CONFIGURATION_SIGNING"
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_PURPOSE_INVALID"
+        )
+
+    if (
+        type(anchor.signer_public_key) is not bytes
+        or len(anchor.signer_public_key) != 32
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_KEY_INVALID"
+        )
+
+    fingerprint = anchor.signer_key_fingerprint
+
+    if (
+        type(fingerprint) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{64}",
+            fingerprint,
+        ) is None
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_FINGERPRINT_INVALID"
+        )
+
+    actual_fingerprint = hashlib.sha256(
+        anchor.signer_public_key
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        actual_fingerprint,
+        fingerprint,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_FINGERPRINT_MISMATCH"
+        )
+
+    valid_from = _utc(
+        anchor.valid_from_utc,
+        "ANCHOR_VALID_FROM",
+    )
+
+    valid_until = _utc(
+        anchor.valid_until_utc,
+        "ANCHOR_VALID_UNTIL",
+    )
+
+    if valid_from >= valid_until:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_VALIDITY_INVALID"
+        )
+
+    payload = {
+        "protocol":
+            "PHX_HISTORICAL_CONFIGURATION_TRUST_ANCHOR_V1",
+        "anchor_id":
+            anchor.anchor_id,
+        "signer_id":
+            anchor.signer_id,
+        "signer_key_id":
+            anchor.signer_key_id,
+        "signer_public_key_hex":
+            anchor.signer_public_key.hex(),
+        "signer_key_fingerprint":
+            fingerprint,
+        "configuration_id":
+            anchor.configuration_id,
+        "purpose":
+            anchor.purpose,
+        "valid_from_utc":
+            valid_from.isoformat(
+                timespec="microseconds"
+            ),
+        "valid_until_utc":
+            valid_until.isoformat(
+                timespec="microseconds"
+            ),
+    }
+
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+def verify_anchored_authority_configuration_authorization(
+    authorization,
+    *,
+    configuration,
+    anchor,
+    expected_anchor_sha256,
+    signature,
+    assessed_at_utc,
+):
+
+    import json
+    import re
+
+    if (
+        type(expected_anchor_sha256) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{64}",
+            expected_anchor_sha256,
+        ) is None
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_PIN_INVALID"
+        )
+
+    anchor_document = (
+        canonical_authority_configuration_trust_anchor(
+            anchor
+        )
+    )
+
+    anchor_digest = hashlib.sha256(
+        anchor_document
+    ).hexdigest()
+
+    if not hmac.compare_digest(
+        anchor_digest,
+        expected_anchor_sha256,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_DIGEST_MISMATCH"
+        )
+
+    canonical_authority_configuration_authorization(
+        authorization
+    )
+
+    assessed = _utc(
+        assessed_at_utc,
+        "ASSESSED_AT",
+    )
+
+    if not (
+        anchor.valid_from_utc
+        <= assessed
+        <= anchor.valid_until_utc
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_OUTSIDE_VALIDITY"
+        )
+
+    if not (
+        anchor.valid_from_utc
+        <= authorization.issued_at_utc
+        <= authorization.valid_from_utc
+        < authorization.valid_until_utc
+        <= anchor.valid_until_utc
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_AUTHORIZATION_OUTSIDE_ANCHOR_VALIDITY"
+        )
+
+    if authorization.signer_id != anchor.signer_id:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_SIGNER_MISMATCH"
+        )
+
+    if (
+        authorization.signer_key_id
+        != anchor.signer_key_id
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_KEY_ID_MISMATCH"
+        )
+
+    if not hmac.compare_digest(
+        authorization.signer_key_fingerprint,
+        anchor.signer_key_fingerprint,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_KEY_MISMATCH"
+        )
+
+    if (
+        authorization.configuration_id
+        != anchor.configuration_id
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_TRUST_ANCHOR_SCOPE_MISMATCH"
+        )
+
+    signature_assessment = (
+        verify_authority_configuration_authorization_signature(
+            authorization,
+            configuration=configuration,
+            signer_public_key=anchor.signer_public_key,
+            signature=signature,
+            assessed_at_utc=assessed,
+        )
+    )
+
+    if (
+        type(signature_assessment) is not dict
+        or signature_assessment.get("status")
+        != "PRELIMINARY_DECLARED_CONFIGURATION_SIGNATURE_VALID"
+        or signature_assessment.get(
+            "configuration_signature_verified"
+        ) is not True
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_ANCHORED_SIGNATURE_INVALID"
+        )
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_configuration_authenticity_verified",
+        "configuration_rollback_protection_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+
+        if signature_assessment.get(field) is not False:
+
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_ANCHORED_UNAUTHORIZED_STATE"
+            )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_ANCHORED_CONFIGURATION_ASSESSMENT_V1",
+        "status":
+            "PRELIMINARY_DECLARED_ANCHOR_SIGNATURE_VALID",
+        "anchor_id":
+            anchor.anchor_id,
+        "anchor_sha256":
+            anchor_digest,
+        "anchor_purpose":
+            anchor.purpose,
+        "authorization_id":
+            authorization.authorization_id,
+        "authorization_sha256":
+            signature_assessment["authorization_sha256"],
+        "configuration_id":
+            authorization.configuration_id,
+        "configuration_sha256":
+            authorization.configuration_sha256,
+        "signer_id":
+            anchor.signer_id,
+        "signer_key_id":
+            anchor.signer_key_id,
+        "signer_key_fingerprint":
+            anchor.signer_key_fingerprint,
+        "revision":
+            authorization.revision,
+        "signature_sha256":
+            signature_assessment["signature_sha256"],
+        "signature_assessment_sha256":
+            signature_assessment["assessment_sha256"],
+        "assessed_at_utc":
+            assessed.isoformat(
+                timespec="microseconds"
+            ),
+        "declared_anchor_digest_matched":
+            True,
+        "declared_anchor_scope_matched":
+            True,
+        "declared_anchor_signer_matched":
+            True,
+        "configuration_signature_verified":
+            True,
+        "trusted_signer_key_verified":
+            False,
+        "independent_anchor_authenticity_verified":
+            False,
+        "independent_signer_identity_verified":
+            False,
+        "independent_signer_key_ownership_verified":
+            False,
+        "independent_configuration_authenticity_verified":
+            False,
+        "configuration_rollback_protection_verified":
+            False,
+        "source_authenticated":
+            False,
+        "model_eligible":
+            False,
+        "execution_authorized":
+            False,
+        "promotion_authorized":
+            False,
+        "release_authorized":
+            False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result
+
+
+
+# B45C26F1 - Anchored authorization and revision persistence.
+
+
+def register_anchored_authority_configuration(
+    authorization,
+    *,
+    configuration,
+    anchor,
+    expected_anchor_sha256,
+    signature,
+    assessed_at_utc,
+    revision_store,
+):
+
+    """Verify declared trust and enforce local revision history.
+
+    No independent authenticity or operational authorization.
+    """
+
+    import json
+    import re
+
+    from Database.historical_configuration_revision_store import (
+        HistoricalConfigurationRevisionStore,
+        HistoricalConfigurationRevisionStoreError,
+    )
+
+    if type(revision_store) is not (
+        HistoricalConfigurationRevisionStore
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_STORE_INVALID"
+        )
+
+    assessed = _utc(
+        assessed_at_utc,
+        "ASSESSED_AT",
+    )
+
+    anchored = (
+        verify_anchored_authority_configuration_authorization(
+            authorization,
+            configuration=configuration,
+            anchor=anchor,
+            expected_anchor_sha256=expected_anchor_sha256,
+            signature=signature,
+            assessed_at_utc=assessed,
+        )
+    )
+
+    if (
+        type(anchored) is not dict
+        or anchored.get("protocol")
+        != "PHX_HISTORICAL_ANCHORED_CONFIGURATION_ASSESSMENT_V1"
+        or anchored.get("status")
+        != "PRELIMINARY_DECLARED_ANCHOR_SIGNATURE_VALID"
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_ANCHORED_ASSESSMENT_INVALID"
+        )
+
+    for field in (
+        "declared_anchor_digest_matched",
+        "declared_anchor_scope_matched",
+        "declared_anchor_signer_matched",
+        "configuration_signature_verified",
+    ):
+
+        if anchored.get(field) is not True:
+
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_ANCHORED_VERIFICATION_INCOMPLETE"
+            )
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_anchor_authenticity_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_configuration_authenticity_verified",
+        "configuration_rollback_protection_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+
+        if anchored.get(field) is not False:
+
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_ANCHORED_UNAUTHORIZED_STATE"
+            )
+
+    authorization_document = (
+        canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    configuration_document = (
+        canonical_authority_endpoint_configuration(
+            configuration
+        )
+    )
+
+    anchor_document = (
+        canonical_authority_configuration_trust_anchor(
+            anchor
+        )
+    )
+
+    authorization_digest = hashlib.sha256(
+        authorization_document
+    ).hexdigest()
+
+    configuration_digest = hashlib.sha256(
+        configuration_document
+    ).hexdigest()
+
+    anchor_digest = hashlib.sha256(
+        anchor_document
+    ).hexdigest()
+
+    expected_fields = {
+        "anchor_id": anchor.anchor_id,
+        "anchor_sha256": anchor_digest,
+        "anchor_purpose": anchor.purpose,
+        "authorization_id": authorization.authorization_id,
+        "authorization_sha256": authorization_digest,
+        "configuration_id": configuration.configuration_id,
+        "configuration_sha256": configuration_digest,
+        "signer_id": anchor.signer_id,
+        "signer_key_id": anchor.signer_key_id,
+        "signer_key_fingerprint": anchor.signer_key_fingerprint,
+        "revision": authorization.revision,
+        "signature_sha256": hashlib.sha256(signature).hexdigest(),
+        "assessed_at_utc": assessed.isoformat(
+            timespec="microseconds"
+        ),
+    }
+
+    for field, expected_value in expected_fields.items():
+
+        actual = anchored.get(field)
+
+        if (
+            type(actual) is not type(expected_value)
+            or actual != expected_value
+        ):
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_ANCHORED_ASSESSMENT_MISMATCH"
+            )
+
+    unsigned = dict(anchored)
+
+    supplied_digest = unsigned.pop(
+        "assessment_sha256",
+        None,
+    )
+
+    if (
+        type(supplied_digest) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{64}",
+            supplied_digest,
+        ) is None
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_ANCHORED_ASSESSMENT_DIGEST_INVALID"
+        )
+
+    try:
+
+        encoded = json.dumps(
+            unsigned,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+
+    except (TypeError, ValueError) as error:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_ANCHORED_ASSESSMENT_ENCODING_INVALID"
+        ) from error
+
+    if not hmac.compare_digest(
+        hashlib.sha256(encoded).hexdigest(),
+        supplied_digest,
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_ANCHORED_ASSESSMENT_DIGEST_MISMATCH"
+        )
+
+    try:
+
+        receipt = revision_store.record_verified_authorization(
+            configuration_id=configuration.configuration_id,
+            revision=authorization.revision,
+            configuration_sha256=configuration_digest,
+            authorization_sha256=authorization_digest,
+        )
+
+    except HistoricalConfigurationRevisionStoreError as error:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_STORE_REJECTED: "
+            + str(error)
+        ) from error
+
+    if (
+        type(receipt) is not dict
+        or receipt.get("protocol")
+        != "PHX_HISTORICAL_CONFIGURATION_REVISION_STORE_V1"
+        or receipt.get("local_revision_history_checked")
+        is not True
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_RECEIPT_INVALID"
+        )
+
+    for field in (
+        "configuration_id",
+        "revision",
+        "configuration_sha256",
+        "authorization_sha256",
+    ):
+
+        actual = receipt.get(field)
+        expected_value = expected_fields[field]
+
+        if (
+            type(actual) is not type(expected_value)
+            or actual != expected_value
+        ):
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_REVISION_RECEIPT_MISMATCH"
+            )
+
+    for field in (
+        "configuration_rollback_protection_verified",
+        "independent_configuration_authenticity_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+
+        if receipt.get(field) is not False:
+
+            raise HistoricalAcquisitionError(
+                "CONFIGURATION_REVISION_UNAUTHORIZED_STATE"
+            )
+
+    if type(receipt.get("idempotent_replay")) is not bool:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_REPLAY_STATE_INVALID"
+        )
+
+    sequence = receipt.get("sequence")
+
+    if type(sequence) is not int or sequence < 1:
+
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_SEQUENCE_INVALID"
+        )
+
+    event_digest = receipt.get("event_sha256")
+
+    if (
+        type(event_digest) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{64}",
+            event_digest,
+        ) is None
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_EVENT_DIGEST_INVALID"
+        )
+
+    checkpoint = receipt.get("checkpoint")
+
+    if (
+        type(checkpoint) is not dict
+        or checkpoint.get("protocol")
+        != "PHX_HISTORICAL_CONFIGURATION_REVISION_CHECKPOINT_V1"
+        or type(checkpoint.get("event_count")) is not int
+        or checkpoint["event_count"] < sequence
+    ):
+        raise HistoricalAcquisitionError(
+            "CONFIGURATION_REVISION_CHECKPOINT_INVALID"
+        )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_REGISTERED_CONFIGURATION_V1",
+        "status":
+            "PRELIMINARY_ANCHORED_CONFIGURATION_REGISTERED",
+        "configuration_id":
+            configuration.configuration_id,
+        "configuration_sha256":
+            configuration_digest,
+        "authorization_id":
+            authorization.authorization_id,
+        "authorization_sha256":
+            authorization_digest,
+        "anchor_id":
+            anchor.anchor_id,
+        "anchor_sha256":
+            anchor_digest,
+        "signer_id":
+            anchor.signer_id,
+        "signer_key_id":
+            anchor.signer_key_id,
+        "signer_key_fingerprint":
+            anchor.signer_key_fingerprint,
+        "revision":
+            authorization.revision,
+        "anchored_assessment_sha256":
+            supplied_digest,
+        "revision_event_sha256":
+            event_digest,
+        "revision_event_sequence":
+            sequence,
+        "revision_checkpoint":
+            dict(checkpoint),
+        "idempotent_replay":
+            receipt["idempotent_replay"],
+        "assessed_at_utc":
+            assessed.isoformat(
+                timespec="microseconds"
+            ),
+        "configuration_signature_verified":
+            True,
+        "declared_anchor_reconciled":
+            True,
+        "local_revision_history_checked":
+            True,
+        "trusted_signer_key_verified":
+            False,
+        "independent_anchor_authenticity_verified":
+            False,
+        "independent_signer_identity_verified":
+            False,
+        "independent_signer_key_ownership_verified":
+            False,
+        "independent_checkpoint_custody_verified":
+            False,
+        "configuration_rollback_protection_verified":
+            False,
+        "independent_configuration_authenticity_verified":
+            False,
+        "source_authenticated":
+            False,
+        "model_eligible":
+            False,
+        "execution_authorized":
+            False,
+        "promotion_authorized":
+            False,
+        "release_authorized":
+            False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result
+
+
+
+# B45C26F2 - Anchored and revision-controlled acquisition.
+
+
+def acquire_registered_external_authority_provenance(
+    *,
+    configuration,
+    authorization,
+    anchor,
+    expected_anchor_sha256,
+    signature,
+    revision_store,
+    binding_id,
+    authority_id,
+    authority_key_id,
+    request,
+    registry,
+):
+
+    """Acquire authority evidence under a registered configuration.
+
+    Preliminary local verification only.
+    No independent authenticity or operational authorization.
+    """
+
+    import json
+    import re
+
+    from datetime import datetime, timezone
+
+    def validate_digest(value):
+
+        if (
+            type(value) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", value) is None
+        ):
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_DIGEST_INVALID"
+            )
+
+        return value
+
+    def validate_assessment_digest(assessment):
+
+        if type(assessment) is not dict:
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_ASSESSMENT_INVALID"
+            )
+
+        unsigned = dict(assessment)
+
+        supplied = validate_digest(
+            unsigned.pop("assessment_sha256", None)
+        )
+
+        try:
+
+            encoded = json.dumps(
+                unsigned,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("ascii")
+
+        except (TypeError, ValueError) as error:
+
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_ENCODING_INVALID"
+            ) from error
+
+        if not hmac.compare_digest(
+            hashlib.sha256(encoded).hexdigest(),
+            supplied,
+        ):
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_ASSESSMENT_DIGEST_MISMATCH"
+            )
+
+        return supplied
+
+    def require_false(assessment, fields):
+
+        for field in fields:
+
+            if assessment.get(field) is not False:
+
+                raise HistoricalAcquisitionError(
+                    "REGISTERED_ACQUISITION_UNAUTHORIZED_STATE"
+                )
+
+    def require_match(assessment, expected):
+
+        for field, value in expected.items():
+
+            actual = assessment.get(field)
+
+            if (
+                type(actual) is not type(value)
+                or actual != value
+            ):
+                raise HistoricalAcquisitionError(
+                    "REGISTERED_ACQUISITION_IDENTITY_MISMATCH"
+                )
+
+    started = datetime.now(timezone.utc)
+
+    configuration_digest = hashlib.sha256(
+        canonical_authority_endpoint_configuration(
+            configuration
+        )
+    ).hexdigest()
+
+    authorization_digest = hashlib.sha256(
+        canonical_authority_configuration_authorization(
+            authorization
+        )
+    ).hexdigest()
+
+    anchor_digest = hashlib.sha256(
+        canonical_authority_configuration_trust_anchor(
+            anchor
+        )
+    ).hexdigest()
+
+    # Reject invalid routes before persistent registration.
+
+    binding, route_assessment = (
+        resolve_configured_authority_endpoint(
+            configuration,
+            expected_configuration_sha256=configuration_digest,
+            binding_id=binding_id,
+            authority_id=authority_id,
+            authority_key_id=authority_key_id,
+            request=request,
+            registry=registry,
+            assessed_at_utc=started,
+        )
+    )
+
+    validate_assessment_digest(route_assessment)
+
+    registration_arguments = {
+        "configuration": configuration,
+        "anchor": anchor,
+        "expected_anchor_sha256": expected_anchor_sha256,
+        "signature": signature,
+        "revision_store": revision_store,
+    }
+
+    registration_false_fields = (
+        "trusted_signer_key_verified",
+        "independent_anchor_authenticity_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_checkpoint_custody_verified",
+        "configuration_rollback_protection_verified",
+        "independent_configuration_authenticity_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    )
+
+    registration_identity = {
+        "protocol":
+            "PHX_HISTORICAL_REGISTERED_CONFIGURATION_V1",
+        "status":
+            "PRELIMINARY_ANCHORED_CONFIGURATION_REGISTERED",
+        "configuration_id": configuration.configuration_id,
+        "configuration_sha256": configuration_digest,
+        "authorization_id": authorization.authorization_id,
+        "authorization_sha256": authorization_digest,
+        "anchor_id": anchor.anchor_id,
+        "anchor_sha256": anchor_digest,
+        "signer_id": anchor.signer_id,
+        "signer_key_id": anchor.signer_key_id,
+        "signer_key_fingerprint": anchor.signer_key_fingerprint,
+        "revision": authorization.revision,
+        "configuration_signature_verified": True,
+        "declared_anchor_reconciled": True,
+        "local_revision_history_checked": True,
+    }
+
+    def validate_registration(result, assessed):
+
+        digest = validate_assessment_digest(result)
+
+        require_match(
+            result,
+            {
+                **registration_identity,
+                "assessed_at_utc": assessed.isoformat(
+                    timespec="microseconds"
+                ),
+            },
+        )
+
+        require_false(
+            result,
+            registration_false_fields,
+        )
+
+        if type(result.get("idempotent_replay")) is not bool:
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_REPLAY_INVALID"
+            )
+
+        sequence = result.get("revision_event_sequence")
+
+        if type(sequence) is not int or sequence < 1:
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_SEQUENCE_INVALID"
+            )
+
+        validate_digest(
+            result.get("revision_event_sha256")
+        )
+
+        checkpoint = result.get("revision_checkpoint")
+
+        if (
+            type(checkpoint) is not dict
+            or set(checkpoint) != {
+                "protocol",
+                "archive_id",
+                "event_count",
+                "chain_head_sha256",
+            }
+            or checkpoint["protocol"]
+            != "PHX_HISTORICAL_CONFIGURATION_REVISION_CHECKPOINT_V1"
+            or type(checkpoint["archive_id"]) is not str
+            or re.fullmatch(
+                r"[0-9a-f]{32}", checkpoint["archive_id"]
+            ) is None
+            or type(checkpoint["event_count"]) is not int
+            or checkpoint["event_count"] < sequence
+        ):
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_CHECKPOINT_INVALID"
+            )
+
+        validate_digest(checkpoint["chain_head_sha256"])
+
+        if (
+            checkpoint["event_count"] == sequence
+            and checkpoint["chain_head_sha256"]
+            != result["revision_event_sha256"]
+        ):
+            raise HistoricalAcquisitionError(
+                "REGISTERED_ACQUISITION_CHECKPOINT_MISMATCH"
+            )
+
+        return digest
+
+    before = register_anchored_authority_configuration(
+        authorization,
+        assessed_at_utc=started,
+        **registration_arguments,
+    )
+
+    before_digest = validate_registration(
+        before, started
+    )
+
+    # No external request occurs before registration succeeds.
+
+    acquired, provenance, assessment, configured = (
+        acquire_configured_external_authority_provenance(
+            configuration=configuration,
+            expected_configuration_sha256=configuration_digest,
+            binding_id=binding_id,
+            authority_id=authority_id,
+            authority_key_id=authority_key_id,
+            request=request,
+            registry=registry,
+        )
+    )
+
+    completed = datetime.now(timezone.utc)
+
+    if type(acquired) is not AcquiredHistoricalContent:
+        raise HistoricalAcquisitionError(
+            "REGISTERED_ACQUISITION_CONTENT_INVALID"
+        )
+
+    acquired_at = _utc(
+        acquired.acquired_at_utc,
+        "ACQUIRED_AT",
+    )
+
+    acquisition_assessed = _utc(
+        acquired.assessed_at_utc,
+        "ACQUISITION_ASSESSED_AT",
+    )
+
+    if not (
+        started
+        <= acquired_at
+        <= acquisition_assessed
+        <= completed
+    ):
+        raise HistoricalAcquisitionError(
+            "REGISTERED_ACQUISITION_CHRONOLOGY_INVALID"
+        )
+
+    configured_digest = validate_assessment_digest(
+        configured
+    )
+
+    provenance_digest = validate_assessment_digest(
+        assessment
+    )
+
+    require_match(
+        configured,
+        {
+            "protocol":
+                "PHX_CONFIGURED_HISTORICAL_AUTHORITY_ACQUISITION_V1",
+            "status":
+                "PRELIMINARY_CONFIGURED_ACQUISITION_RECONCILED",
+            "configuration_id": configuration.configuration_id,
+            "configuration_sha256": configuration_digest,
+            "binding_id": binding.binding_id,
+            "authority_id": authority_id,
+            "authority_key_id": authority_key_id,
+            "authority_key_fingerprint":
+                binding.authority_key_fingerprint,
+            "endpoint": binding.endpoint,
+            "provider_id": binding.provider_id,
+            "channel_id": binding.channel_id,
+            "acquisition_reference":
+                binding.acquisition_reference,
+            "acquisition_id": acquired.acquisition_id,
+            "original_content_sha256":
+                acquired.original_content_sha256,
+            "provenance_assessment_sha256":
+                provenance_digest,
+            "declared_configuration_reconciled": True,
+        },
+    )
+
+    require_false(
+        configured,
+        (
+            "independent_configuration_authenticity_verified",
+            "independent_authority_verified",
+            "independent_key_pin_verified",
+            "external_provider_authenticated",
+            "external_channel_authenticated",
+            "independent_acquisition_verified",
+            "source_authenticated",
+            "model_eligible",
+            "execution_authorized",
+            "promotion_authorized",
+            "release_authorized",
+        ),
+    )
+
+    require_false(
+        assessment,
+        (
+            "external_provider_authenticated",
+            "external_channel_authenticated",
+            "independent_acquisition_verified",
+            "independent_authority_verified",
+            "independent_revocation_status_verified",
+            "trusted_signing_time_verified",
+            "independent_custody_verified",
+            "source_authenticated",
+            "model_eligible",
+            "execution_authorized",
+            "promotion_authorized",
+            "release_authorized",
+        ),
+    )
+
+    if (
+        acquired.acquisition_id != request.acquisition_id
+        or acquired.declared_source_id != authority_id
+        or acquired.source_reference != binding.endpoint
+        or hashlib.sha256(
+            acquired.original_content
+        ).hexdigest() != acquired.original_content_sha256
+        or acquired.original_content_sha256
+        != request.expected_content_sha256
+    ):
+        raise HistoricalAcquisitionError(
+            "REGISTERED_ACQUISITION_CONTENT_MISMATCH"
+        )
+
+    # Recheck signature, validity and current revision after acquisition.
+
+    after = register_anchored_authority_configuration(
+        authorization,
+        assessed_at_utc=completed,
+        **registration_arguments,
+    )
+
+    after_digest = validate_registration(
+        after, completed
+    )
+
+    if (
+        after["idempotent_replay"] is not True
+        or after["revision_event_sequence"]
+        != before["revision_event_sequence"]
+        or after["revision_event_sha256"]
+        != before["revision_event_sha256"]
+        or after["revision_checkpoint"]["archive_id"]
+        != before["revision_checkpoint"]["archive_id"]
+        or after["revision_checkpoint"]["event_count"]
+        < before["revision_checkpoint"]["event_count"]
+    ):
+        raise HistoricalAcquisitionError(
+            "REGISTERED_ACQUISITION_REVISION_CHANGED"
+        )
+
+    result = {
+        "protocol":
+            "PHX_REGISTERED_HISTORICAL_AUTHORITY_ACQUISITION_V1",
+        "status":
+            "PRELIMINARY_REGISTERED_ACQUISITION_RECONCILED",
+        "configuration_id":
+            configuration.configuration_id,
+        "configuration_sha256":
+            configuration_digest,
+        "authorization_sha256":
+            authorization_digest,
+        "anchor_sha256":
+            anchor_digest,
+        "revision":
+            authorization.revision,
+        "binding_id":
+            binding.binding_id,
+        "authority_id":
+            authority_id,
+        "authority_key_id":
+            authority_key_id,
+        "acquisition_id":
+            acquired.acquisition_id,
+        "original_content_sha256":
+            acquired.original_content_sha256,
+        "registration_before_sha256":
+            before_digest,
+        "registration_after_sha256":
+            after_digest,
+        "configured_acquisition_sha256":
+            configured_digest,
+        "provenance_assessment_sha256":
+            provenance_digest,
+        "revision_event_sha256":
+            after["revision_event_sha256"],
+        "revision_checkpoint":
+            dict(after["revision_checkpoint"]),
+        "started_at_utc":
+            started.isoformat(timespec="microseconds"),
+        "completed_at_utc":
+            completed.isoformat(timespec="microseconds"),
+        "configuration_signature_verified":
+            True,
+        "declared_anchor_reconciled":
+            True,
+        "local_revision_history_checked":
+            True,
+        "revision_rechecked_after_acquisition":
+            True,
+        "trusted_signer_key_verified":
+            False,
+        "independent_anchor_authenticity_verified":
+            False,
+        "independent_signer_identity_verified":
+            False,
+        "independent_signer_key_ownership_verified":
+            False,
+        "independent_checkpoint_custody_verified":
+            False,
+        "configuration_rollback_protection_verified":
+            False,
+        "independent_configuration_authenticity_verified":
+            False,
+        "independent_acquisition_verified":
+            False,
+        "independent_authority_verified":
+            False,
+        "independent_key_pin_verified":
+            False,
+        "external_provider_authenticated":
+            False,
+        "external_channel_authenticated":
+            False,
+        "source_authenticated":
+            False,
+        "model_eligible":
+            False,
+        "execution_authorized":
+            False,
+        "promotion_authorized":
+            False,
+        "release_authorized":
+            False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return (
+        acquired,
+        provenance,
+        assessment,
+        configured,
+        result,
+    )

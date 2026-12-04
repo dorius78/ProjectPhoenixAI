@@ -3845,3 +3845,3238 @@ def test_configured_authority_unauthorized_provenance_state(
         match="CONFIGURED_AUTHORITY_UNAUTHORIZED_STATE",
     ):
         run_configured_authority_case(case)
+
+
+
+# B45C26B - Configuration authorization contract tests.
+
+
+@pytest.fixture
+def configuration_authorization_case(
+    authority_configuration_case,
+):
+    from datetime import datetime, timezone
+
+    module, arguments = authority_configuration_case
+
+    configuration = arguments["configuration"]
+
+    authorization = (
+        module.HistoricalAuthorityConfigurationAuthorization(
+            authorization_id="AUTHORIZATION_TEST",
+            configuration_id=configuration.configuration_id,
+            configuration_sha256=(
+                arguments["expected_configuration_sha256"]
+            ),
+            signer_id="CONFIGURATION_SIGNER_TEST",
+            signer_key_id="SIGNER_KEY_TEST",
+            signer_key_fingerprint="a" * 64,
+            revision=1,
+            issued_at_utc=datetime(
+                2024, 12, 1, tzinfo=timezone.utc
+            ),
+            valid_from_utc=datetime(
+                2024, 12, 2, tzinfo=timezone.utc
+            ),
+            valid_until_utc=datetime(
+                2026, 1, 1, tzinfo=timezone.utc
+            ),
+        )
+    )
+
+    return module, {
+        "authorization": authorization,
+        "configuration": configuration,
+        "assessed_at_utc": datetime(
+            2025, 1, 1, tzinfo=timezone.utc
+        ),
+    }
+
+
+def run_configuration_authorization_case(
+    case,
+    **changes,
+):
+
+    module, arguments = case
+
+    return (
+        module.reconcile_authority_configuration_authorization(
+            **(arguments | changes)
+        )
+    )
+
+
+def test_b45c26_authorization_valid(
+    configuration_authorization_case,
+):
+    import hashlib
+    import json
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    authorization = arguments["authorization"]
+
+    result = run_configuration_authorization_case(case)
+
+    assert result["status"] == (
+        "PRELIMINARY_CONFIGURATION_AUTHORIZATION_RECONCILED"
+    )
+
+    assert result["authorization_id"] == (
+        authorization.authorization_id
+    )
+
+    assert result["configuration_id"] == (
+        authorization.configuration_id
+    )
+
+    assert result["configuration_sha256"] == (
+        authorization.configuration_sha256
+    )
+
+    assert result["signer_id"] == authorization.signer_id
+
+    assert result["signer_key_id"] == (
+        authorization.signer_key_id
+    )
+
+    assert result["signer_key_fingerprint"] == (
+        authorization.signer_key_fingerprint
+    )
+
+    assert result["revision"] == 1
+
+    assert result[
+        "declared_configuration_authorization_reconciled"
+    ] is True
+
+    document = (
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    assert result["authorization_sha256"] == (
+        hashlib.sha256(document).hexdigest()
+    )
+
+    unsigned = dict(result)
+
+    digest = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert digest == hashlib.sha256(encoded).hexdigest()
+
+    assert result == run_configuration_authorization_case(
+        case
+    )
+
+    for field in (
+        "configuration_signature_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_configuration_authenticity_verified",
+        "configuration_rollback_protection_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+
+def test_b45c26_authorization_immutable(
+    configuration_authorization_case,
+):
+    from dataclasses import FrozenInstanceError
+
+    _, arguments = configuration_authorization_case
+
+    authorization = arguments["authorization"]
+
+    with pytest.raises(FrozenInstanceError):
+        authorization.revision = 2
+
+
+def test_b45c26_authorization_canonical_document(
+    configuration_authorization_case,
+):
+    import json
+
+    module, arguments = configuration_authorization_case
+
+    authorization = arguments["authorization"]
+
+    canonical = (
+        module.canonical_authority_configuration_authorization
+    )
+
+    document = canonical(authorization)
+
+    assert type(document) is bytes
+
+    assert document == canonical(authorization)
+
+    payload = json.loads(document)
+
+    assert payload["protocol"] == (
+        "PHX_HISTORICAL_AUTHORITY_CONFIGURATION_AUTHORIZATION_V1"
+    )
+
+    assert payload["revision"] == 1
+
+    assert payload["configuration_sha256"] == (
+        authorization.configuration_sha256
+    )
+
+    assert document == json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+@pytest.mark.parametrize("field, value", [
+    ("authorization_id", ""),
+    ("authorization_id", "invalid identity"),
+    ("configuration_id", None),
+    ("configuration_id", "invalid identity"),
+    ("signer_id", ""),
+    ("signer_id", "invalid identity"),
+    ("signer_key_id", None),
+    ("signer_key_id", "invalid identity"),
+])
+def test_b45c26_authorization_invalid_identity(
+    configuration_authorization_case,
+    field,
+    value,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    altered = replace(
+        arguments["authorization"],
+        **{field: value},
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+@pytest.mark.parametrize("field, value", [
+    ("configuration_sha256", None),
+    ("configuration_sha256", "a" * 63),
+    ("configuration_sha256", "A" * 64),
+    ("configuration_sha256", "z" * 64),
+    ("signer_key_fingerprint", None),
+    ("signer_key_fingerprint", "a" * 63),
+    ("signer_key_fingerprint", "A" * 64),
+    ("signer_key_fingerprint", "z" * 64),
+])
+def test_b45c26_authorization_invalid_digest(
+    configuration_authorization_case,
+    field,
+    value,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    altered = replace(
+        arguments["authorization"],
+        **{field: value},
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_DIGEST_INVALID",
+    ):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+@pytest.mark.parametrize("revision", [
+    0,
+    -1,
+    True,
+    False,
+    1.0,
+    "1",
+    None,
+    9223372036854775808,
+])
+def test_b45c26_authorization_invalid_revision(
+    configuration_authorization_case,
+    revision,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    altered = replace(
+        arguments["authorization"],
+        revision=revision,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_REVISION_INVALID",
+    ):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+@pytest.mark.parametrize("revision", [
+    1,
+    9223372036854775807,
+])
+def test_b45c26_authorization_revision_boundary(
+    configuration_authorization_case,
+    revision,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    _, arguments = case
+
+    altered = replace(
+        arguments["authorization"],
+        revision=revision,
+    )
+
+    result = run_configuration_authorization_case(
+        case, authorization=altered
+    )
+
+    assert result["revision"] == revision
+
+    assert result[
+        "configuration_rollback_protection_verified"
+    ] is False
+
+
+@pytest.mark.parametrize("field", [
+    "issued_at_utc",
+    "valid_from_utc",
+    "valid_until_utc",
+])
+def test_b45c26_authorization_naive_timestamp(
+    configuration_authorization_case,
+    field,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    authorization = arguments["authorization"]
+
+    naive = getattr(
+        authorization, field
+    ).replace(tzinfo=None)
+
+    altered = replace(
+        authorization,
+        **{field: naive},
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+@pytest.mark.parametrize("scenario", [
+    "issued_after_valid_from",
+    "equal_validity_bounds",
+    "reversed_validity_bounds",
+])
+def test_b45c26_authorization_invalid_chronology(
+    configuration_authorization_case,
+    scenario,
+):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    authorization = arguments["authorization"]
+
+    if scenario == "issued_after_valid_from":
+
+        altered = replace(
+            authorization,
+            issued_at_utc=(
+                authorization.valid_from_utc
+                + timedelta(seconds=1)
+            ),
+        )
+
+    elif scenario == "equal_validity_bounds":
+
+        altered = replace(
+            authorization,
+            valid_until_utc=authorization.valid_from_utc,
+        )
+
+    else:
+
+        altered = replace(
+            authorization,
+            valid_until_utc=(
+                authorization.valid_from_utc
+                - timedelta(seconds=1)
+            ),
+        )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_CHRONOLOGY_INVALID",
+    ):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+@pytest.mark.parametrize("boundary", [
+    "before",
+    "after",
+])
+def test_b45c26_authorization_outside_validity(
+    configuration_authorization_case,
+    boundary,
+):
+    from datetime import timedelta
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    authorization = arguments["authorization"]
+
+    if boundary == "before":
+
+        assessed = (
+            authorization.valid_from_utc
+            - timedelta(microseconds=1)
+        )
+
+    else:
+
+        assessed = (
+            authorization.valid_until_utc
+            + timedelta(microseconds=1)
+        )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_OUTSIDE_VALIDITY",
+    ):
+        run_configuration_authorization_case(
+            case, assessed_at_utc=assessed
+        )
+
+
+@pytest.mark.parametrize("boundary", [
+    "valid_from_utc",
+    "valid_until_utc",
+])
+def test_b45c26_authorization_validity_boundary(
+    configuration_authorization_case,
+    boundary,
+):
+
+    case = configuration_authorization_case
+
+    _, arguments = case
+
+    assessed = getattr(
+        arguments["authorization"],
+        boundary,
+    )
+
+    result = run_configuration_authorization_case(
+        case, assessed_at_utc=assessed
+    )
+
+    assert result[
+        "declared_configuration_authorization_reconciled"
+    ] is True
+
+    assert result["source_authenticated"] is False
+
+
+def test_b45c26_authorization_configuration_id_mismatch(
+    configuration_authorization_case,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    altered = replace(
+        arguments["authorization"],
+        configuration_id="OTHER_CONFIGURATION",
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_ID_MISMATCH",
+    ):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+def test_b45c26_authorization_configuration_digest_mismatch(
+    configuration_authorization_case,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    altered = replace(
+        arguments["authorization"],
+        configuration_sha256="0" * 64,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_DIGEST_MISMATCH",
+    ):
+        run_configuration_authorization_case(
+            case, authorization=altered
+        )
+
+
+def test_b45c26_authorization_tampered_configuration(
+    configuration_authorization_case,
+):
+    from dataclasses import replace
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        provider_id="ALTERED_PROVIDER",
+    )
+
+    altered = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_DIGEST_MISMATCH",
+    ):
+        run_configuration_authorization_case(
+            case, configuration=altered
+        )
+
+
+@pytest.mark.parametrize("field", [
+    "authorization",
+    "configuration",
+    "assessed_at_utc",
+])
+def test_b45c26_authorization_invalid_input(
+    configuration_authorization_case,
+    field,
+):
+
+    case = configuration_authorization_case
+
+    module, _ = case
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+        run_configuration_authorization_case(
+            case, **{field: None}
+        )
+
+
+def test_b45c26_authorization_declared_digest_not_trust(
+    configuration_authorization_case,
+):
+    from dataclasses import replace
+    import hashlib
+
+    case = configuration_authorization_case
+
+    module, arguments = case
+
+    configuration = arguments["configuration"]
+
+    altered_binding = replace(
+        configuration.bindings[0],
+        provider_id="OTHER_PROVIDER",
+    )
+
+    altered_configuration = replace(
+        configuration,
+        bindings=(altered_binding,),
+    )
+
+    document = (
+        module.canonical_authority_endpoint_configuration(
+            altered_configuration
+        )
+    )
+
+    altered_authorization = replace(
+        arguments["authorization"],
+        configuration_sha256=(
+            hashlib.sha256(document).hexdigest()
+        ),
+    )
+
+    result = run_configuration_authorization_case(
+        case,
+        configuration=altered_configuration,
+        authorization=altered_authorization,
+    )
+
+    assert result[
+        "declared_configuration_authorization_reconciled"
+    ] is True
+
+    assert result["configuration_signature_verified"] is False
+
+    assert result[
+        "independent_configuration_authenticity_verified"
+    ] is False
+
+    assert result["source_authenticated"] is False
+
+    assert result["release_authorized"] is False
+
+
+
+# B45C26C2 - Real Ed25519 configuration signature tests.
+
+
+@pytest.fixture
+def configuration_signature_case(
+    configuration_authorization_case,
+):
+    from dataclasses import replace
+    import hashlib
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    module, arguments = configuration_authorization_case
+
+    private_key = Ed25519PrivateKey.generate()
+
+    public_key = private_key.public_key().public_bytes(
+        Encoding.Raw,
+        PublicFormat.Raw,
+    )
+
+    authorization = replace(
+        arguments["authorization"],
+        signer_key_fingerprint=(
+            hashlib.sha256(public_key).hexdigest()
+        ),
+    )
+
+    document = (
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    signature = private_key.sign(document)
+
+    return module, {
+        **arguments,
+        "authorization": authorization,
+        "signer_public_key": public_key,
+        "signature": signature,
+    }, private_key
+
+
+def run_configuration_signature_case(
+    case,
+    **changes,
+):
+
+    module, arguments, _ = case
+
+    return (
+        module.verify_authority_configuration_authorization_signature(
+            **(arguments | changes)
+        )
+    )
+
+
+def test_b45c26_signature_valid(
+    configuration_signature_case,
+):
+    import hashlib
+    import json
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    authorization = arguments["authorization"]
+
+    result = run_configuration_signature_case(case)
+
+    assert result["status"] == (
+        "PRELIMINARY_DECLARED_CONFIGURATION_SIGNATURE_VALID"
+    )
+
+    assert result["protocol"] == (
+        "PHX_HISTORICAL_CONFIGURATION_SIGNATURE_ASSESSMENT_V1"
+    )
+
+    assert result["signature_algorithm"] == "Ed25519"
+
+    assert result["configuration_signature_verified"] is True
+
+    assert result["declared_signer_fingerprint_matched"] is True
+
+    assert result[
+        "declared_configuration_authorization_reconciled"
+    ] is True
+
+    assert result["configuration_id"] == (
+        authorization.configuration_id
+    )
+
+    assert result["configuration_sha256"] == (
+        authorization.configuration_sha256
+    )
+
+    assert result["signer_id"] == authorization.signer_id
+
+    assert result["signer_key_id"] == (
+        authorization.signer_key_id
+    )
+
+    assert result["signer_key_fingerprint"] == (
+        hashlib.sha256(
+            arguments["signer_public_key"]
+        ).hexdigest()
+    )
+
+    assert result["signature_sha256"] == (
+        hashlib.sha256(
+            arguments["signature"]
+        ).hexdigest()
+    )
+
+    document = (
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    assert result["authorization_sha256"] == (
+        hashlib.sha256(document).hexdigest()
+    )
+
+    preliminary = (
+        module.reconcile_authority_configuration_authorization(
+            authorization,
+            configuration=arguments["configuration"],
+            assessed_at_utc=arguments["assessed_at_utc"],
+        )
+    )
+
+    assert result["authorization_assessment_sha256"] == (
+        preliminary["assessment_sha256"]
+    )
+
+    unsigned = dict(result)
+
+    digest = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert digest == hashlib.sha256(encoded).hexdigest()
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_configuration_authenticity_verified",
+        "configuration_rollback_protection_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+
+def test_b45c26_signature_deterministic(
+    configuration_signature_case,
+):
+
+    case = configuration_signature_case
+
+    first = run_configuration_signature_case(case)
+
+    second = run_configuration_signature_case(case)
+
+    assert first == second
+
+    assert first is not second
+
+
+@pytest.mark.parametrize("public_key", [
+    None,
+    "",
+    b"",
+    b"x" * 31,
+    b"x" * 33,
+    bytearray(32),
+])
+def test_b45c26_signature_invalid_public_key(
+    configuration_signature_case,
+    public_key,
+):
+
+    case = configuration_signature_case
+
+    module, _, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_SIGNER_PUBLIC_KEY_INVALID",
+    ):
+        run_configuration_signature_case(
+            case,
+            signer_public_key=public_key,
+        )
+
+
+@pytest.mark.parametrize("signature", [
+    None,
+    "",
+    b"",
+    b"x" * 63,
+    b"x" * 65,
+    bytearray(64),
+])
+def test_b45c26_signature_invalid_encoding(
+    configuration_signature_case,
+    signature,
+):
+
+    case = configuration_signature_case
+
+    module, _, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_SIGNATURE_INVALID",
+    ):
+        run_configuration_signature_case(
+            case,
+            signature=signature,
+        )
+
+
+def test_b45c26_signature_tampered(
+    configuration_signature_case,
+):
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    signature = arguments["signature"]
+
+    altered = bytes([
+        signature[0] ^ 1
+    ]) + signature[1:]
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_SIGNATURE_REJECTED",
+    ):
+        run_configuration_signature_case(
+            case,
+            signature=altered,
+        )
+
+
+def test_b45c26_signature_wrong_public_key(
+    configuration_signature_case,
+):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    case = configuration_signature_case
+
+    module, _, _ = case
+
+    other_key = (
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(
+            Encoding.Raw,
+            PublicFormat.Raw,
+        )
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_SIGNER_FINGERPRINT_MISMATCH",
+    ):
+        run_configuration_signature_case(
+            case,
+            signer_public_key=other_key,
+        )
+
+
+@pytest.mark.parametrize("field", [
+    "authorization_id",
+    "signer_id",
+    "signer_key_id",
+    "revision",
+    "issued_at_utc",
+    "valid_from_utc",
+    "valid_until_utc",
+    "signer_key_fingerprint",
+])
+def test_b45c26_signature_signed_field_tampering(
+    configuration_signature_case,
+    field,
+):
+    from dataclasses import replace
+    from datetime import timedelta
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    authorization = arguments["authorization"]
+
+    if field == "revision":
+
+        value = authorization.revision + 1
+
+    elif field.endswith("_utc"):
+
+        value = (
+            getattr(authorization, field)
+            - timedelta(seconds=1)
+        )
+
+    elif field == "signer_key_fingerprint":
+
+        fingerprint = authorization.signer_key_fingerprint
+
+        value = (
+            ("1" if fingerprint[0] == "0" else "0")
+            + fingerprint[1:]
+        )
+
+    else:
+
+        value = "ALTERED_IDENTITY"
+
+    altered = replace(
+        authorization,
+        **{field: value},
+    )
+
+    reason = (
+        "CONFIGURATION_SIGNER_FINGERPRINT_MISMATCH"
+        if field == "signer_key_fingerprint"
+        else "CONFIGURATION_AUTHORIZATION_SIGNATURE_REJECTED"
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_configuration_signature_case(
+            case,
+            authorization=altered,
+        )
+
+
+def test_b45c26_signature_tampered_configuration(
+    configuration_signature_case,
+):
+    from dataclasses import replace
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        provider_id="ALTERED_PROVIDER",
+    )
+
+    altered = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_DIGEST_MISMATCH",
+    ):
+        run_configuration_signature_case(
+            case,
+            configuration=altered,
+        )
+
+
+def test_b45c26_signature_configuration_and_digest_replaced(
+    configuration_signature_case,
+):
+    from dataclasses import replace
+    import hashlib
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    configuration = arguments["configuration"]
+
+    binding = replace(
+        configuration.bindings[0],
+        provider_id="REPLACED_PROVIDER",
+    )
+
+    altered_configuration = replace(
+        configuration,
+        bindings=(binding,),
+    )
+
+    document = (
+        module.canonical_authority_endpoint_configuration(
+            altered_configuration
+        )
+    )
+
+    altered_authorization = replace(
+        arguments["authorization"],
+        configuration_sha256=(
+            hashlib.sha256(document).hexdigest()
+        ),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_SIGNATURE_REJECTED",
+    ):
+        run_configuration_signature_case(
+            case,
+            configuration=altered_configuration,
+            authorization=altered_authorization,
+        )
+
+
+@pytest.mark.parametrize("boundary", [
+    "before",
+    "after",
+    "valid_from",
+    "valid_until",
+])
+def test_b45c26_signature_validity(
+    configuration_signature_case,
+    boundary,
+):
+    from datetime import timedelta
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    authorization = arguments["authorization"]
+
+    if boundary == "before":
+
+        assessed = (
+            authorization.valid_from_utc
+            - timedelta(microseconds=1)
+        )
+
+    elif boundary == "after":
+
+        assessed = (
+            authorization.valid_until_utc
+            + timedelta(microseconds=1)
+        )
+
+    elif boundary == "valid_from":
+
+        assessed = authorization.valid_from_utc
+
+    else:
+
+        assessed = authorization.valid_until_utc
+
+    if boundary in ("before", "after"):
+
+        with pytest.raises(
+            module.HistoricalAcquisitionError,
+            match="CONFIGURATION_AUTHORIZATION_OUTSIDE_VALIDITY",
+        ):
+            run_configuration_signature_case(
+                case,
+                assessed_at_utc=assessed,
+            )
+
+    else:
+
+        result = run_configuration_signature_case(
+            case,
+            assessed_at_utc=assessed,
+        )
+
+        assert result[
+            "configuration_signature_verified"
+        ] is True
+
+        assert result["source_authenticated"] is False
+
+
+def test_b45c26_signature_self_signed_not_trusted(
+    configuration_signature_case,
+):
+    from dataclasses import replace
+    import hashlib
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    case = configuration_signature_case
+
+    module, arguments, _ = case
+
+    other_private = Ed25519PrivateKey.generate()
+
+    other_public = (
+        other_private.public_key().public_bytes(
+            Encoding.Raw,
+            PublicFormat.Raw,
+        )
+    )
+
+    authorization = replace(
+        arguments["authorization"],
+        signer_key_fingerprint=(
+            hashlib.sha256(other_public).hexdigest()
+        ),
+    )
+
+    document = (
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    signature = other_private.sign(document)
+
+    result = run_configuration_signature_case(
+        case,
+        authorization=authorization,
+        signer_public_key=other_public,
+        signature=signature,
+    )
+
+    assert result[
+        "configuration_signature_verified"
+    ] is True
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_configuration_authenticity_verified",
+        "configuration_rollback_protection_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+
+
+# B45C26D2 - Configuration trust anchor tests.
+
+
+@pytest.fixture
+def configuration_anchor_case(
+    configuration_signature_case,
+):
+    from datetime import datetime, timezone
+    import hashlib
+
+    module, arguments, private_key = (
+        configuration_signature_case
+    )
+
+    authorization = arguments["authorization"]
+
+    anchor = (
+        module.HistoricalAuthorityConfigurationTrustAnchor(
+            anchor_id="CONFIGURATION_ANCHOR_TEST",
+            signer_id=authorization.signer_id,
+            signer_key_id=authorization.signer_key_id,
+            signer_public_key=arguments["signer_public_key"],
+            signer_key_fingerprint=(
+                authorization.signer_key_fingerprint
+            ),
+            configuration_id=authorization.configuration_id,
+            purpose=(
+                "HISTORICAL_AUTHORITY_CONFIGURATION_SIGNING"
+            ),
+            valid_from_utc=datetime(
+                2024, 1, 1, tzinfo=timezone.utc
+            ),
+            valid_until_utc=datetime(
+                2027, 1, 1, tzinfo=timezone.utc
+            ),
+        )
+    )
+
+    document = (
+        module.canonical_authority_configuration_trust_anchor(
+            anchor
+        )
+    )
+
+    return module, {
+        "authorization": authorization,
+        "configuration": arguments["configuration"],
+        "anchor": anchor,
+        "expected_anchor_sha256": (
+            hashlib.sha256(document).hexdigest()
+        ),
+        "signature": arguments["signature"],
+        "assessed_at_utc": arguments["assessed_at_utc"],
+    }, private_key
+
+
+def run_configuration_anchor_case(case, **changes):
+
+    module, arguments, _ = case
+
+    return (
+        module.verify_anchored_authority_configuration_authorization(
+            **(arguments | changes)
+        )
+    )
+
+
+def configuration_anchor_digest(module, anchor):
+
+    import hashlib
+
+    return hashlib.sha256(
+        module.canonical_authority_configuration_trust_anchor(
+            anchor
+        )
+    ).hexdigest()
+
+
+def test_b45c26_anchor_valid(configuration_anchor_case):
+
+    import hashlib
+    import json
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    anchor = arguments["anchor"]
+
+    result = run_configuration_anchor_case(case)
+
+    assert result["protocol"] == (
+        "PHX_HISTORICAL_ANCHORED_CONFIGURATION_ASSESSMENT_V1"
+    )
+
+    assert result["status"] == (
+        "PRELIMINARY_DECLARED_ANCHOR_SIGNATURE_VALID"
+    )
+
+    assert result["anchor_id"] == anchor.anchor_id
+
+    assert result["anchor_sha256"] == (
+        arguments["expected_anchor_sha256"]
+    )
+
+    assert result["configuration_id"] == (
+        anchor.configuration_id
+    )
+
+    assert result["signer_key_fingerprint"] == (
+        anchor.signer_key_fingerprint
+    )
+
+    for field in (
+        "declared_anchor_digest_matched",
+        "declared_anchor_scope_matched",
+        "declared_anchor_signer_matched",
+        "configuration_signature_verified",
+    ):
+        assert result[field] is True
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_anchor_authenticity_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_configuration_authenticity_verified",
+        "configuration_rollback_protection_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+    unsigned = dict(result)
+
+    digest = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert digest == hashlib.sha256(encoded).hexdigest()
+
+    assert result == run_configuration_anchor_case(case)
+
+
+def test_b45c26_anchor_immutable(configuration_anchor_case):
+
+    from dataclasses import FrozenInstanceError
+
+    _, arguments, _ = configuration_anchor_case
+
+    with pytest.raises(FrozenInstanceError):
+        arguments["anchor"].anchor_id = "ALTERED"
+
+
+@pytest.mark.parametrize("pin", [
+    None,
+    "",
+    "a" * 63,
+    "A" * 64,
+    "z" * 64,
+    b"a" * 64,
+])
+def test_b45c26_anchor_invalid_pin(
+    configuration_anchor_case,
+    pin,
+):
+
+    case = configuration_anchor_case
+
+    module, _, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_TRUST_ANCHOR_PIN_INVALID",
+    ):
+        run_configuration_anchor_case(
+            case,
+            expected_anchor_sha256=pin,
+        )
+
+
+def test_b45c26_anchor_wrong_pin(configuration_anchor_case):
+
+    case = configuration_anchor_case
+
+    module, _, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_TRUST_ANCHOR_DIGEST_MISMATCH",
+    ):
+        run_configuration_anchor_case(
+            case,
+            expected_anchor_sha256="0" * 64,
+        )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("anchor_id", ""),
+    ("signer_id", "invalid identity"),
+    ("signer_key_id", None),
+    ("configuration_id", ""),
+    ("purpose", "OTHER_PURPOSE"),
+    ("purpose", None),
+    ("signer_public_key", b"x" * 31),
+    ("signer_public_key", b"x" * 33),
+    ("signer_public_key", bytearray(32)),
+    ("signer_key_fingerprint", "A" * 64),
+    ("signer_key_fingerprint", "z" * 64),
+    ("signer_key_fingerprint", "0" * 64),
+])
+def test_b45c26_anchor_invalid_contract(
+    configuration_anchor_case,
+    field,
+    value,
+):
+
+    from dataclasses import replace
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    altered = replace(
+        arguments["anchor"],
+        **{field: value},
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_configuration_anchor_case(
+            case,
+            anchor=altered,
+        )
+
+
+@pytest.mark.parametrize("field", [
+    "anchor_id",
+    "signer_id",
+    "signer_key_id",
+    "configuration_id",
+])
+def test_b45c26_anchor_tampered_document(
+    configuration_anchor_case,
+    field,
+):
+
+    from dataclasses import replace
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    altered = replace(
+        arguments["anchor"],
+        **{field: "ALTERED_IDENTITY"},
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_TRUST_ANCHOR_DIGEST_MISMATCH",
+    ):
+        run_configuration_anchor_case(
+            case,
+            anchor=altered,
+        )
+
+
+@pytest.mark.parametrize("field,reason", [
+    (
+        "signer_id",
+        "CONFIGURATION_TRUST_ANCHOR_SIGNER_MISMATCH",
+    ),
+    (
+        "signer_key_id",
+        "CONFIGURATION_TRUST_ANCHOR_KEY_ID_MISMATCH",
+    ),
+    (
+        "configuration_id",
+        "CONFIGURATION_TRUST_ANCHOR_SCOPE_MISMATCH",
+    ),
+])
+def test_b45c26_anchor_rehashed_scope_mismatch(
+    configuration_anchor_case,
+    field,
+    reason,
+):
+
+    from dataclasses import replace
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    altered = replace(
+        arguments["anchor"],
+        **{field: "OTHER_IDENTITY"},
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_configuration_anchor_case(
+            case,
+            anchor=altered,
+            expected_anchor_sha256=(
+                configuration_anchor_digest(module, altered)
+            ),
+        )
+
+
+@pytest.mark.parametrize("boundary", [
+    "before",
+    "after",
+])
+def test_b45c26_anchor_outside_validity(
+    configuration_anchor_case,
+    boundary,
+):
+
+    from datetime import timedelta
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    anchor = arguments["anchor"]
+
+    assessed = (
+        anchor.valid_from_utc - timedelta(microseconds=1)
+        if boundary == "before"
+        else anchor.valid_until_utc + timedelta(microseconds=1)
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_TRUST_ANCHOR_OUTSIDE_VALIDITY",
+    ):
+        run_configuration_anchor_case(
+            case,
+            assessed_at_utc=assessed,
+        )
+
+
+@pytest.mark.parametrize("scenario", [
+    "equal_bounds",
+    "reversed_bounds",
+    "naive_from",
+    "naive_until",
+])
+def test_b45c26_anchor_invalid_chronology(
+    configuration_anchor_case,
+    scenario,
+):
+
+    from dataclasses import replace
+    from datetime import timedelta
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    anchor = arguments["anchor"]
+
+    if scenario == "equal_bounds":
+
+        altered = replace(
+            anchor,
+            valid_until_utc=anchor.valid_from_utc,
+        )
+
+    elif scenario == "reversed_bounds":
+
+        altered = replace(
+            anchor,
+            valid_until_utc=(
+                anchor.valid_from_utc - timedelta(seconds=1)
+            ),
+        )
+
+    elif scenario == "naive_from":
+
+        altered = replace(
+            anchor,
+            valid_from_utc=(
+                anchor.valid_from_utc.replace(tzinfo=None)
+            ),
+        )
+
+    else:
+
+        altered = replace(
+            anchor,
+            valid_until_utc=(
+                anchor.valid_until_utc.replace(tzinfo=None)
+            ),
+        )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_configuration_anchor_case(
+            case,
+            anchor=altered,
+        )
+
+
+@pytest.mark.parametrize("boundary", [
+    "issued",
+    "expires",
+])
+def test_b45c26_anchor_authorization_containment(
+    configuration_anchor_case,
+    boundary,
+):
+
+    from dataclasses import replace
+    from datetime import timedelta
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    anchor = arguments["anchor"]
+
+    authorization = arguments["authorization"]
+
+    if boundary == "issued":
+
+        altered = replace(
+            anchor,
+            valid_from_utc=(
+                authorization.issued_at_utc
+                + timedelta(microseconds=1)
+            ),
+        )
+
+    else:
+
+        altered = replace(
+            anchor,
+            valid_until_utc=(
+                authorization.valid_until_utc
+                - timedelta(microseconds=1)
+            ),
+        )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_OUTSIDE_ANCHOR_VALIDITY",
+    ):
+        run_configuration_anchor_case(
+            case,
+            anchor=altered,
+            expected_anchor_sha256=(
+                configuration_anchor_digest(module, altered)
+            ),
+        )
+
+
+def test_b45c26_anchor_containment_inclusive(
+    configuration_anchor_case,
+):
+
+    from dataclasses import replace
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    authorization = arguments["authorization"]
+
+    anchor = replace(
+        arguments["anchor"],
+        valid_from_utc=authorization.issued_at_utc,
+        valid_until_utc=authorization.valid_until_utc,
+    )
+
+    result = run_configuration_anchor_case(
+        case,
+        anchor=anchor,
+        expected_anchor_sha256=(
+            configuration_anchor_digest(module, anchor)
+        ),
+        assessed_at_utc=authorization.valid_until_utc,
+    )
+
+    assert result["configuration_signature_verified"] is True
+
+    assert result["source_authenticated"] is False
+
+
+def test_b45c26_anchor_tampered_signature(
+    configuration_anchor_case,
+):
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    signature = arguments["signature"]
+
+    altered = bytes([
+        signature[0] ^ 1
+    ]) + signature[1:]
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_AUTHORIZATION_SIGNATURE_REJECTED",
+    ):
+        run_configuration_anchor_case(
+            case,
+            signature=altered,
+        )
+
+
+@pytest.mark.parametrize("replace_pin", [False, True])
+def test_b45c26_anchor_replacement_key_rejected(
+    configuration_anchor_case,
+    replace_pin,
+):
+
+    from dataclasses import replace
+    import hashlib
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    other_public = (
+        Ed25519PrivateKey.generate()
+        .public_key()
+        .public_bytes(Encoding.Raw, PublicFormat.Raw)
+    )
+
+    altered = replace(
+        arguments["anchor"],
+        signer_public_key=other_public,
+        signer_key_fingerprint=(
+            hashlib.sha256(other_public).hexdigest()
+        ),
+    )
+
+    pin = (
+        configuration_anchor_digest(module, altered)
+        if replace_pin
+        else arguments["expected_anchor_sha256"]
+    )
+
+    reason = (
+        "CONFIGURATION_TRUST_ANCHOR_KEY_MISMATCH"
+        if replace_pin
+        else "CONFIGURATION_TRUST_ANCHOR_DIGEST_MISMATCH"
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match=reason,
+    ):
+        run_configuration_anchor_case(
+            case,
+            anchor=altered,
+            expected_anchor_sha256=pin,
+        )
+
+
+def test_b45c26_anchor_coordinated_replacement_not_independent(
+    configuration_anchor_case,
+):
+
+    from dataclasses import replace
+    import hashlib
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    case = configuration_anchor_case
+
+    module, arguments, _ = case
+
+    private_key = Ed25519PrivateKey.generate()
+
+    public_key = private_key.public_key().public_bytes(
+        Encoding.Raw,
+        PublicFormat.Raw,
+    )
+
+    fingerprint = hashlib.sha256(public_key).hexdigest()
+
+    anchor = replace(
+        arguments["anchor"],
+        signer_public_key=public_key,
+        signer_key_fingerprint=fingerprint,
+    )
+
+    authorization = replace(
+        arguments["authorization"],
+        signer_key_fingerprint=fingerprint,
+    )
+
+    signature = private_key.sign(
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    result = run_configuration_anchor_case(
+        case,
+        anchor=anchor,
+        authorization=authorization,
+        signature=signature,
+        expected_anchor_sha256=(
+            configuration_anchor_digest(module, anchor)
+        ),
+    )
+
+    assert result["configuration_signature_verified"] is True
+
+    assert result["declared_anchor_digest_matched"] is True
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_anchor_authenticity_verified",
+        "independent_configuration_authenticity_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+
+@pytest.mark.parametrize("field", [
+    "trusted_signer_key_verified",
+    "independent_signer_identity_verified",
+    "independent_signer_key_ownership_verified",
+    "independent_configuration_authenticity_verified",
+    "configuration_rollback_protection_verified",
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+])
+@pytest.mark.parametrize("mutation", ["true", "missing"])
+def test_b45c26_anchor_unauthorized_assessment(
+    configuration_anchor_case,
+    monkeypatch,
+    field,
+    mutation,
+):
+
+    case = configuration_anchor_case
+
+    module, _, _ = case
+
+    original = (
+        module.verify_authority_configuration_authorization_signature
+    )
+
+    def altered_verifier(*args, **kwargs):
+
+        result = original(*args, **kwargs)
+
+        if mutation == "true":
+
+            result[field] = True
+
+        else:
+
+            result.pop(field)
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "verify_authority_configuration_authorization_signature",
+        altered_verifier,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_ANCHORED_UNAUTHORIZED_STATE",
+    ):
+        run_configuration_anchor_case(case)
+
+
+@pytest.mark.parametrize("scenario", [
+    "not_dictionary",
+    "invalid_status",
+    "signature_false",
+])
+def test_b45c26_anchor_invalid_signature_assessment(
+    configuration_anchor_case,
+    monkeypatch,
+    scenario,
+):
+
+    case = configuration_anchor_case
+
+    module, _, _ = case
+
+    original = (
+        module.verify_authority_configuration_authorization_signature
+    )
+
+    def altered_verifier(*args, **kwargs):
+
+        result = original(*args, **kwargs)
+
+        if scenario == "not_dictionary":
+
+            return None
+
+        if scenario == "invalid_status":
+
+            result["status"] = "INVALID"
+
+        else:
+
+            result["configuration_signature_verified"] = False
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "verify_authority_configuration_authorization_signature",
+        altered_verifier,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_ANCHORED_SIGNATURE_INVALID",
+    ):
+        run_configuration_anchor_case(case)
+
+
+
+# B45C26F3A - Integrated configuration registration.
+
+
+@pytest.fixture
+def registered_configuration_case(
+    configuration_anchor_case,
+    tmp_path,
+):
+
+    from Database.historical_configuration_revision_store import (
+        HistoricalConfigurationRevisionStore,
+    )
+
+    module, arguments, private_key = (
+        configuration_anchor_case
+    )
+
+    store = HistoricalConfigurationRevisionStore.initialize(
+        tmp_path / "registered_configuration.sqlite"
+    )
+
+    return module, {
+        **arguments,
+        "revision_store": store,
+    }, private_key
+
+
+def run_registered_configuration_case(case, **changes):
+
+    module, arguments, _ = case
+
+    return module.register_anchored_authority_configuration(
+        **(arguments | changes)
+    )
+
+
+def signed_configuration_revision(case, revision, **changes):
+
+    from dataclasses import replace
+
+    module, arguments, private_key = case
+
+    authorization = replace(
+        arguments["authorization"],
+        revision=revision,
+        **changes,
+    )
+
+    signature = private_key.sign(
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    return {
+        "authorization": authorization,
+        "signature": signature,
+    }
+
+
+def test_b45c26_registered_valid(
+    registered_configuration_case,
+):
+
+    import hashlib
+    import json
+
+    case = registered_configuration_case
+
+    _, arguments, _ = case
+
+    result = run_registered_configuration_case(case)
+
+    assert result["protocol"] == (
+        "PHX_HISTORICAL_REGISTERED_CONFIGURATION_V1"
+    )
+
+    assert result["status"] == (
+        "PRELIMINARY_ANCHORED_CONFIGURATION_REGISTERED"
+    )
+
+    assert result["revision"] == (
+        arguments["authorization"].revision
+    )
+
+    assert result["revision_event_sequence"] == 1
+
+    assert result["idempotent_replay"] is False
+
+    for field in (
+        "configuration_signature_verified",
+        "declared_anchor_reconciled",
+        "local_revision_history_checked",
+    ):
+        assert result[field] is True
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_anchor_authenticity_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_checkpoint_custody_verified",
+        "configuration_rollback_protection_verified",
+        "independent_configuration_authenticity_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+    assert result["revision_checkpoint"] == (
+        arguments["revision_store"].checkpoint()
+    )
+
+    unsigned = dict(result)
+
+    supplied = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert supplied == hashlib.sha256(encoded).hexdigest()
+
+
+def test_b45c26_registered_idempotent(
+    registered_configuration_case,
+):
+
+    case = registered_configuration_case
+
+    first = run_registered_configuration_case(case)
+
+    second = run_registered_configuration_case(case)
+
+    assert first["idempotent_replay"] is False
+
+    assert second["idempotent_replay"] is True
+
+    assert first["revision_event_sha256"] == (
+        second["revision_event_sha256"]
+    )
+
+    assert second["revision_checkpoint"]["event_count"] == 1
+
+
+def test_b45c26_registered_new_revision(
+    registered_configuration_case,
+):
+
+    case = registered_configuration_case
+
+    run_registered_configuration_case(case)
+
+    result = run_registered_configuration_case(
+        case,
+        **signed_configuration_revision(case, 2),
+    )
+
+    assert result["revision"] == 2
+
+    assert result["revision_event_sequence"] == 2
+
+    assert result["idempotent_replay"] is False
+
+
+def test_b45c26_registered_signed_rollback(
+    registered_configuration_case,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    run_registered_configuration_case(
+        case,
+        **signed_configuration_revision(case, 2),
+    )
+
+    before = arguments["revision_store"].checkpoint()
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_ROLLBACK",
+    ):
+        run_registered_configuration_case(case)
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+def test_b45c26_registered_signed_conflict(
+    registered_configuration_case,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    run_registered_configuration_case(case)
+
+    before = arguments["revision_store"].checkpoint()
+
+    altered = signed_configuration_revision(
+        case,
+        1,
+        authorization_id="CONFLICTING_AUTHORIZATION",
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_CONFLICT",
+    ):
+        run_registered_configuration_case(
+            case,
+            **altered,
+        )
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+@pytest.mark.parametrize("signature", [
+    None,
+    b"",
+    b"x" * 63,
+    b"x" * 65,
+    b"x" * 64,
+])
+def test_b45c26_registered_invalid_signature_no_write(
+    registered_configuration_case,
+    signature,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    before = arguments["revision_store"].checkpoint()
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_registered_configuration_case(
+            case,
+            signature=signature,
+        )
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+def test_b45c26_registered_invalid_pin_no_write(
+    registered_configuration_case,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    before = arguments["revision_store"].checkpoint()
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_TRUST_ANCHOR_DIGEST_MISMATCH",
+    ):
+        run_registered_configuration_case(
+            case,
+            expected_anchor_sha256="0" * 64,
+        )
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+def test_b45c26_registered_expired_no_write(
+    registered_configuration_case,
+):
+
+    from datetime import timedelta
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    before = arguments["revision_store"].checkpoint()
+
+    expired = (
+        arguments["authorization"].valid_until_utc
+        + timedelta(microseconds=1)
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_registered_configuration_case(
+            case,
+            assessed_at_utc=expired,
+        )
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+@pytest.mark.parametrize("invalid_store", [
+    None,
+    {},
+    "STORE",
+    object(),
+])
+def test_b45c26_registered_invalid_store(
+    registered_configuration_case,
+    invalid_store,
+):
+
+    case = registered_configuration_case
+
+    module, _, _ = case
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_STORE_INVALID",
+    ):
+        run_registered_configuration_case(
+            case,
+            revision_store=invalid_store,
+        )
+
+
+def test_b45c26_registered_reopen_blocks_rollback(
+    registered_configuration_case,
+):
+
+    from Database.historical_configuration_revision_store import (
+        HistoricalConfigurationRevisionStore,
+    )
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    run_registered_configuration_case(
+        case,
+        **signed_configuration_revision(case, 2),
+    )
+
+    store = arguments["revision_store"]
+
+    reopened = HistoricalConfigurationRevisionStore(
+        store.path,
+        expected_checkpoint=store.checkpoint(),
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_ROLLBACK",
+    ):
+        run_registered_configuration_case(
+            case,
+            revision_store=reopened,
+        )
+
+
+def test_b45c26_registered_restored_database_rejected(
+    registered_configuration_case,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    store = arguments["revision_store"]
+
+    run_registered_configuration_case(case)
+
+    old = store.path.read_bytes()
+
+    run_registered_configuration_case(
+        case,
+        **signed_configuration_revision(case, 2),
+    )
+
+    store.path.write_bytes(old)
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_CHECKPOINT_ROLLBACK",
+    ):
+        run_registered_configuration_case(
+            case,
+            **signed_configuration_revision(case, 3),
+        )
+
+
+@pytest.mark.parametrize("field", [
+    "trusted_signer_key_verified",
+    "independent_anchor_authenticity_verified",
+    "independent_signer_identity_verified",
+    "independent_signer_key_ownership_verified",
+    "independent_configuration_authenticity_verified",
+    "configuration_rollback_protection_verified",
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+])
+@pytest.mark.parametrize("mutation", ["true", "missing"])
+def test_b45c26_registered_unauthorized_anchor_no_write(
+    registered_configuration_case,
+    monkeypatch,
+    field,
+    mutation,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    before = arguments["revision_store"].checkpoint()
+
+    verifier = (
+        module.verify_anchored_authority_configuration_authorization
+    )
+
+    def altered(*args, **kwargs):
+
+        result = verifier(*args, **kwargs)
+
+        if mutation == "true":
+
+            result[field] = True
+
+        else:
+
+            result.pop(field)
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "verify_anchored_authority_configuration_authorization",
+        altered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_ANCHORED_UNAUTHORIZED_STATE",
+    ):
+        run_registered_configuration_case(case)
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+@pytest.mark.parametrize("field", [
+    "configuration_id",
+    "configuration_sha256",
+    "authorization_id",
+    "authorization_sha256",
+    "anchor_id",
+    "anchor_sha256",
+    "signer_id",
+    "signer_key_id",
+    "signer_key_fingerprint",
+    "revision",
+    "signature_sha256",
+    "assessed_at_utc",
+])
+def test_b45c26_registered_anchor_identity_mismatch(
+    registered_configuration_case,
+    monkeypatch,
+    field,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    before = arguments["revision_store"].checkpoint()
+
+    verifier = (
+        module.verify_anchored_authority_configuration_authorization
+    )
+
+    def altered(*args, **kwargs):
+
+        result = verifier(*args, **kwargs)
+
+        result[field] = (
+            999 if field == "revision" else "ALTERED"
+        )
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "verify_anchored_authority_configuration_authorization",
+        altered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_ANCHORED_ASSESSMENT_MISMATCH",
+    ):
+        run_registered_configuration_case(case)
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+def test_b45c26_registered_anchor_digest_mismatch(
+    registered_configuration_case,
+    monkeypatch,
+):
+
+    case = registered_configuration_case
+
+    module, arguments, _ = case
+
+    before = arguments["revision_store"].checkpoint()
+
+    verifier = (
+        module.verify_anchored_authority_configuration_authorization
+    )
+
+    def altered(*args, **kwargs):
+
+        result = verifier(*args, **kwargs)
+
+        result["assessment_sha256"] = "0" * 64
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "verify_anchored_authority_configuration_authorization",
+        altered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_ANCHORED_ASSESSMENT_DIGEST_MISMATCH",
+    ):
+        run_registered_configuration_case(case)
+
+    assert arguments["revision_store"].checkpoint() == before
+
+
+
+# B45C26F3B - Registered external acquisition integration.
+
+
+@pytest.fixture
+def registered_external_case(
+    configured_authority_case,
+    tmp_path,
+):
+
+    import hashlib
+
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+    )
+
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+    )
+
+    from Database.historical_configuration_revision_store import (
+        HistoricalConfigurationRevisionStore,
+    )
+
+    module, configured_arguments, calls = (
+        configured_authority_case
+    )
+
+    arguments = dict(configured_arguments)
+
+    configuration_digest = arguments.pop(
+        "expected_configuration_sha256"
+    )
+
+    configuration = arguments["configuration"]
+
+    now = datetime.now(timezone.utc)
+
+    private_key = Ed25519PrivateKey.generate()
+
+    public_key = private_key.public_key().public_bytes(
+        Encoding.Raw,
+        PublicFormat.Raw,
+    )
+
+    fingerprint = hashlib.sha256(
+        public_key
+    ).hexdigest()
+
+    authorization = (
+        module.HistoricalAuthorityConfigurationAuthorization(
+            authorization_id="REGISTERED_EXTERNAL_AUTH",
+            configuration_id=configuration.configuration_id,
+            configuration_sha256=configuration_digest,
+            signer_id="REGISTERED_EXTERNAL_SIGNER",
+            signer_key_id="REGISTERED_EXTERNAL_KEY",
+            signer_key_fingerprint=fingerprint,
+            revision=1,
+            issued_at_utc=now - timedelta(hours=2),
+            valid_from_utc=now - timedelta(hours=1),
+            valid_until_utc=now + timedelta(hours=1),
+        )
+    )
+
+    anchor = module.HistoricalAuthorityConfigurationTrustAnchor(
+        anchor_id="REGISTERED_EXTERNAL_ANCHOR",
+        signer_id=authorization.signer_id,
+        signer_key_id=authorization.signer_key_id,
+        signer_public_key=public_key,
+        signer_key_fingerprint=fingerprint,
+        configuration_id=configuration.configuration_id,
+        purpose="HISTORICAL_AUTHORITY_CONFIGURATION_SIGNING",
+        valid_from_utc=now - timedelta(days=1),
+        valid_until_utc=now + timedelta(days=1),
+    )
+
+    signature = private_key.sign(
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    anchor_digest = hashlib.sha256(
+        module.canonical_authority_configuration_trust_anchor(
+            anchor
+        )
+    ).hexdigest()
+
+    store = HistoricalConfigurationRevisionStore.initialize(
+        tmp_path / "registered_external.sqlite"
+    )
+
+    arguments.update({
+        "authorization": authorization,
+        "anchor": anchor,
+        "expected_anchor_sha256": anchor_digest,
+        "signature": signature,
+        "revision_store": store,
+    })
+
+    return module, arguments, calls, private_key
+
+
+def run_registered_external_case(case, **changes):
+
+    module, arguments, _, _ = case
+
+    return module.acquire_registered_external_authority_provenance(
+        **(arguments | changes)
+    )
+
+
+def external_signed_revision(case, revision, **changes):
+
+    from dataclasses import replace
+
+    module, arguments, _, private_key = case
+
+    authorization = replace(
+        arguments["authorization"],
+        revision=revision,
+        **changes,
+    )
+
+    signature = private_key.sign(
+        module.canonical_authority_configuration_authorization(
+            authorization
+        )
+    )
+
+    return {
+        "authorization": authorization,
+        "signature": signature,
+    }
+
+
+def test_b45c26_external_registered_valid(
+    registered_external_case,
+):
+
+    import hashlib
+    import json
+
+    case = registered_external_case
+
+    _, arguments, calls, _ = case
+
+    acquired, provenance, assessment, configured, result = (
+        run_registered_external_case(case)
+    )
+
+    assert len(calls) == 1
+
+    assert result["protocol"] == (
+        "PHX_REGISTERED_HISTORICAL_AUTHORITY_ACQUISITION_V1"
+    )
+
+    assert result["status"] == (
+        "PRELIMINARY_REGISTERED_ACQUISITION_RECONCILED"
+    )
+
+    assert result["revision"] == 1
+
+    assert result["acquisition_id"] == (
+        acquired.acquisition_id
+    )
+
+    assert result["original_content_sha256"] == (
+        acquired.original_content_sha256
+    )
+
+    assert result["configured_acquisition_sha256"] == (
+        configured["assessment_sha256"]
+    )
+
+    assert result["provenance_assessment_sha256"] == (
+        assessment["assessment_sha256"]
+    )
+
+    assert result["revision_checkpoint"] == (
+        arguments["revision_store"].checkpoint()
+    )
+
+    assert result["revision_checkpoint"]["event_count"] == 1
+
+    for field in (
+        "configuration_signature_verified",
+        "declared_anchor_reconciled",
+        "local_revision_history_checked",
+        "revision_rechecked_after_acquisition",
+    ):
+        assert result[field] is True
+
+    for field in (
+        "trusted_signer_key_verified",
+        "independent_anchor_authenticity_verified",
+        "independent_signer_identity_verified",
+        "independent_signer_key_ownership_verified",
+        "independent_checkpoint_custody_verified",
+        "configuration_rollback_protection_verified",
+        "independent_configuration_authenticity_verified",
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_key_pin_verified",
+        "external_provider_authenticated",
+        "external_channel_authenticated",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+
+    unsigned = dict(result)
+
+    supplied = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert supplied == hashlib.sha256(encoded).hexdigest()
+
+
+def test_b45c26_external_registered_replay(
+    registered_external_case,
+):
+
+    case = registered_external_case
+
+    _, arguments, calls, _ = case
+
+    first = run_registered_external_case(case)[-1]
+
+    second = run_registered_external_case(case)[-1]
+
+    assert len(calls) == 2
+
+    assert first["revision_event_sha256"] == (
+        second["revision_event_sha256"]
+    )
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 1
+
+
+def test_b45c26_external_registered_new_revision(
+    registered_external_case,
+):
+
+    case = registered_external_case
+
+    _, arguments, calls, _ = case
+
+    run_registered_external_case(case)
+
+    result = run_registered_external_case(
+        case,
+        **external_signed_revision(case, 2),
+    )[-1]
+
+    assert result["revision"] == 2
+
+    assert len(calls) == 2
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 2
+
+
+def test_b45c26_external_registered_rollback_before_transport(
+    registered_external_case,
+):
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    run_registered_external_case(
+        case,
+        **external_signed_revision(case, 2),
+    )
+
+    checkpoint = arguments["revision_store"].checkpoint()
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_ROLLBACK",
+    ):
+        run_registered_external_case(case)
+
+    assert len(calls) == 1
+
+    assert arguments["revision_store"].checkpoint() == (
+        checkpoint
+    )
+
+
+def test_b45c26_external_registered_conflict_before_transport(
+    registered_external_case,
+):
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    run_registered_external_case(case)
+
+    checkpoint = arguments["revision_store"].checkpoint()
+
+    altered = external_signed_revision(
+        case,
+        1,
+        authorization_id="CONFLICTING_EXTERNAL_AUTH",
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_CONFLICT",
+    ):
+        run_registered_external_case(
+            case,
+            **altered,
+        )
+
+    assert len(calls) == 1
+
+    assert arguments["revision_store"].checkpoint() == (
+        checkpoint
+    )
+
+
+@pytest.mark.parametrize("signature", [
+    None,
+    b"",
+    b"x" * 63,
+    b"x" * 64,
+    b"x" * 65,
+])
+def test_b45c26_external_registered_bad_signature(
+    registered_external_case,
+    signature,
+):
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_registered_external_case(
+            case,
+            signature=signature,
+        )
+
+    assert not calls
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 0
+
+
+def test_b45c26_external_registered_bad_anchor_pin(
+    registered_external_case,
+):
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_registered_external_case(
+            case,
+            expected_anchor_sha256="0" * 64,
+        )
+
+    assert not calls
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 0
+
+
+@pytest.mark.parametrize("field", [
+    "binding_id",
+    "authority_id",
+    "authority_key_id",
+])
+def test_b45c26_external_registered_invalid_route(
+    registered_external_case,
+    field,
+):
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_registered_external_case(
+            case,
+            **{field: "UNKNOWN_TEST_ID"},
+        )
+
+    assert not calls
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 0
+
+
+def test_b45c26_external_registered_expired_authorization(
+    registered_external_case,
+):
+
+    from datetime import timedelta
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    authorization = arguments["authorization"]
+
+    altered = external_signed_revision(
+        case,
+        1,
+        valid_until_utc=(
+            authorization.valid_from_utc
+            + timedelta(seconds=1)
+        ),
+    )
+
+    with pytest.raises(module.HistoricalAcquisitionError):
+
+        run_registered_external_case(
+            case,
+            **altered,
+        )
+
+    assert not calls
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 0
+
+
+def test_b45c26_external_registered_revision_changes_during_acquisition(
+    registered_external_case,
+    monkeypatch,
+):
+
+    from datetime import datetime, timezone
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    acquisition = (
+        module.acquire_configured_external_authority_provenance
+    )
+
+    def acquire_and_advance(*args, **kwargs):
+
+        result = acquisition(*args, **kwargs)
+
+        newer = external_signed_revision(case, 2)
+
+        module.register_anchored_authority_configuration(
+            newer["authorization"],
+            configuration=arguments["configuration"],
+            anchor=arguments["anchor"],
+            expected_anchor_sha256=(
+                arguments["expected_anchor_sha256"]
+            ),
+            signature=newer["signature"],
+            assessed_at_utc=datetime.now(timezone.utc),
+            revision_store=arguments["revision_store"],
+        )
+
+        return result
+
+    monkeypatch.setattr(
+        module,
+        "acquire_configured_external_authority_provenance",
+        acquire_and_advance,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="CONFIGURATION_REVISION_ROLLBACK",
+    ):
+        run_registered_external_case(case)
+
+    assert len(calls) == 1
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 2
+
+
+def test_b45c26_external_registered_failed_acquisition_retains_revision(
+    registered_external_case,
+    monkeypatch,
+):
+
+    case = registered_external_case
+
+    module, arguments, calls, _ = case
+
+    def rejected(*args, **kwargs):
+
+        raise module.HistoricalAcquisitionError(
+            "SYNTHETIC_ACQUISITION_FAILURE"
+        )
+
+    monkeypatch.setattr(
+        module,
+        "acquire_configured_external_authority_provenance",
+        rejected,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="SYNTHETIC_ACQUISITION_FAILURE",
+    ):
+        run_registered_external_case(case)
+
+    assert not calls
+
+    assert arguments["revision_store"].checkpoint()[
+        "event_count"
+    ] == 1
+
+
+@pytest.mark.parametrize("field", [
+    "independent_configuration_authenticity_verified",
+    "independent_authority_verified",
+    "independent_key_pin_verified",
+    "external_provider_authenticated",
+    "external_channel_authenticated",
+    "independent_acquisition_verified",
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+])
+@pytest.mark.parametrize("mutation", ["true", "missing"])
+def test_b45c26_external_registered_unauthorized_configured_result(
+    registered_external_case,
+    monkeypatch,
+    field,
+    mutation,
+):
+
+    import hashlib
+    import json
+
+    case = registered_external_case
+
+    module, _, _, _ = case
+
+    acquisition = (
+        module.acquire_configured_external_authority_provenance
+    )
+
+    def altered(*args, **kwargs):
+
+        acquired, provenance, assessment, configured = (
+            acquisition(*args, **kwargs)
+        )
+
+        configured = dict(configured)
+
+        configured.pop("assessment_sha256")
+
+        if mutation == "true":
+
+            configured[field] = True
+
+        else:
+
+            configured.pop(field)
+
+        encoded = json.dumps(
+            configured,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+
+        configured["assessment_sha256"] = (
+            hashlib.sha256(encoded).hexdigest()
+        )
+
+        return acquired, provenance, assessment, configured
+
+    monkeypatch.setattr(
+        module,
+        "acquire_configured_external_authority_provenance",
+        altered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="REGISTERED_ACQUISITION_UNAUTHORIZED_STATE",
+    ):
+        run_registered_external_case(case)
+
+
+@pytest.mark.parametrize("index", [2, 3])
+def test_b45c26_external_registered_invalid_assessment_digest(
+    registered_external_case,
+    monkeypatch,
+    index,
+):
+
+    case = registered_external_case
+
+    module, _, _, _ = case
+
+    acquisition = (
+        module.acquire_configured_external_authority_provenance
+    )
+
+    def altered(*args, **kwargs):
+
+        result = list(acquisition(*args, **kwargs))
+
+        result[index] = dict(result[index])
+
+        result[index]["assessment_sha256"] = "0" * 64
+
+        return tuple(result)
+
+    monkeypatch.setattr(
+        module,
+        "acquire_configured_external_authority_provenance",
+        altered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="REGISTERED_ACQUISITION_ASSESSMENT_DIGEST_MISMATCH",
+    ):
+        run_registered_external_case(case)
+
+
+def test_b45c26_external_registered_invalid_chronology(
+    registered_external_case,
+    monkeypatch,
+):
+
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+
+    case = registered_external_case
+
+    module, _, _, _ = case
+
+    acquisition = (
+        module.acquire_configured_external_authority_provenance
+    )
+
+    def altered(*args, **kwargs):
+
+        acquired, provenance, assessment, configured = (
+            acquisition(*args, **kwargs)
+        )
+
+        acquired = replace(
+            acquired,
+            acquired_at_utc=(
+                datetime.now(timezone.utc)
+                - timedelta(days=1)
+            ),
+        )
+
+        return acquired, provenance, assessment, configured
+
+    monkeypatch.setattr(
+        module,
+        "acquire_configured_external_authority_provenance",
+        altered,
+    )
+
+    with pytest.raises(
+        module.HistoricalAcquisitionError,
+        match="REGISTERED_ACQUISITION_CHRONOLOGY_INVALID",
+    ):
+        run_registered_external_case(case)

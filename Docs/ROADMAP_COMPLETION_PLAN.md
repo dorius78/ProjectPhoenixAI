@@ -2596,3 +2596,88 @@ EXECUTION AUTHORIZED: FALSE.
 PROMOTION AUTHORIZED: FALSE.
 POLICY ACTIVATION: NOT PERFORMED.
 RELEASE AUTHORIZED: FALSE.
+
+
+## B45C26 CONSOLIDATION - 2026-12-04
+
+
+Version: V10.5
+Roadmap phase: 3 - Historical Market Research.
+Official roadmap: 11 existing phases preserved.
+Development baseline: B45C25E3.
+Baseline HEAD: d4ac0448b33b8962f67ebd2c8f92503ea7348493.
+
+B45C26 integrated regression: PASS.
+13 test modules; 1378 collected; 1378 passed.
+Previous integrated baseline: 1081 tests.
+New B45C26 tests: 297, included in the 1378 total.
+Elapsed regression time: 379.63 seconds.
+Workspace integrity: 588 files unchanged during G1.
+
+Evidence:
+C:/PhoenixAI_SafeBackups/V105_B45C26G1_20261204_211739_387824
+
+PYTEST_REPORT SHA256:
+c5297361a46a4e0a7c3cd51e99c5d22b3926cb35ef094ac266a7ba1b0a9a1128
+
+MANIFEST SHA256:
+02b250aee577248b47821de56224b7eabe0cc0c59265a60b161c63752625bc37
+
+Roadmap continuity:
+
+B45C26 strengthens the existing Phase 3 evidence acquisition
+and provenance infrastructure. It does not introduce a new
+roadmap phase, a parallel project or a replacement architecture.
+
+After B45C26 consolidation, review the official Phase 3
+acceptance requirements and prioritize remaining work toward
+usable, independently verifiable historical economic evidence.
+
+Preserve the existing quantitative research, scientific
+validation, market scanner, decision engine, risk management,
+multi-broker and prop-firm development objectives.
+
+Do not expand the configuration security subsystem without
+a concrete dependency on an existing acceptance requirement.
+
+Next administrative checkpoint: B45C26G3.
+Next development block: select after roadmap reconciliation.
+
+Remaining limitations and acceptance requirements:
+
+- Declared signer and anchor reconciliation is not independent
+  verification of signer identity or key ownership.
+- Caller-supplied anchor pins do not establish independent trust.
+- Local revision enforcement does not establish independent
+  rollback protection or independent checkpoint custody.
+- Coordinated archive and checkpoint replacement resistance
+  has not been independently demonstrated.
+- Registration persists if subsequent acquisition fails.
+- Pre/post revision checks do not make network acquisition
+  an atomic transaction.
+- Legacy preliminary entry points remain available.
+- Configuration signer revocation remains open.
+- Real external provider acquisition was not performed.
+- Independent source authentication, authority verification,
+  external revocation, trusted timestamps and custody remain open.
+- Semantic economic evidence extraction and binding remain open.
+- Statistical sample adequacy, temporal coverage, intratrade risk
+  and scientific validation completion remain open.
+- Full project regression was not performed.
+
+Phase 3 remains incomplete.
+No transition to Phase 4 is authorized by this checkpoint.
+
+Safety state:
+
+- SOURCE AUTHENTICATED: FALSE
+- MODEL ELIGIBLE: FALSE
+- EXECUTION AUTHORIZED: FALSE
+- PROMOTION AUTHORIZED: FALSE
+- POLICY ACTIVATION: NOT PERFORMED
+- RELEASE AUTHORIZED: FALSE
+
+MT5 connection tests and DEMO safety gate tests not selected.
+No real external acquisition.
+No trading authorization.
+Scientific validation policy remains unchanged.
