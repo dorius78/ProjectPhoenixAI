@@ -605,3 +605,283 @@ def test_naive_assessment_time(case):
             case,
             assessed_at_utc=datetime(2025, 1, 1),
         )
+
+
+
+# ============================================================
+# B45C20G3B - SIGNED PERSISTENT REVOCATION INTEGRATION
+# ============================================================
+
+from Database.historical_revocation_store import (
+    HistoricalRevocationStore,
+    HistoricalRevocationStoreError,
+)
+
+
+@pytest.fixture
+def persistent_revocation_store(tmp_path):
+    path = tmp_path / "signed_revocations.sqlite3"
+    HistoricalRevocationStore.initialize(path)
+    return HistoricalRevocationStore(path)
+
+
+def test_persistent_signed_good(
+    case,
+    persistent_revocation_store,
+):
+    result = assess(
+        case,
+        revocation_store=persistent_revocation_store,
+    )
+
+    assert result["local_revocation_history_checked"] is True
+
+    receipt = result["local_revocation_persistence_receipt"]
+
+    assert receipt["sequence"] == 1
+    assert receipt["declared_status"] == "GOOD"
+    assert receipt["declared_good"] is True
+    assert receipt["evidence_sha256"] == result["evidence_sha256"]
+
+    for field in (
+        "independent_revocation_status_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ):
+        assert result[field] is False
+        assert receipt[field] is False
+
+
+def test_persistent_signed_replay_is_stable(
+    case,
+    persistent_revocation_store,
+):
+    first = assess(
+        case,
+        revocation_store=persistent_revocation_store,
+    )
+
+    second = assess(
+        case,
+        revocation_store=persistent_revocation_store,
+    )
+
+    assert first == second
+
+    assert (
+        first["assessment_sha256"]
+        == second["assessment_sha256"]
+    )
+
+    assert (
+        "idempotent_replay"
+        not in second["local_revocation_persistence_receipt"]
+    )
+
+    unsigned = dict(second)
+    expected = unsigned.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        unsigned,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert digest(encoded) == expected
+
+
+def test_persistent_signed_reopen(
+    case,
+    tmp_path,
+):
+    path = tmp_path / "reopen.sqlite3"
+
+    HistoricalRevocationStore.initialize(path)
+
+    first = assess(
+        case,
+        revocation_store=HistoricalRevocationStore(path),
+    )
+
+    second = assess(
+        case,
+        revocation_store=HistoricalRevocationStore(path),
+    )
+
+    assert first == second
+
+    assert (
+        second["local_revocation_persistence_receipt"]["sequence"]
+        == 1
+    )
+
+
+def test_persistent_invalid_signature_does_not_write(
+    case,
+    persistent_revocation_store,
+):
+    before = persistent_revocation_store.verify_integrity()
+
+    invalid = Ed25519PrivateKey.generate().sign(
+        canonical_historical_authority_revocation(case[3])
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="AUTHORITY_REVOCATION_SIGNATURE_VERIFICATION_FAILED",
+    ):
+        assess(
+            case,
+            signature=invalid,
+            revocation_store=persistent_revocation_store,
+        )
+
+    assert persistent_revocation_store.verify_integrity() == before
+
+
+def test_persistent_signed_rollback_blocked(
+    case,
+    persistent_revocation_store,
+):
+    assess(
+        case,
+        revocation_store=persistent_revocation_store,
+    )
+
+    older = replace(
+        case[3],
+        evidence_id="OLDER_SIGNED_EVIDENCE",
+        observed_at_utc=(
+            case[3].observed_at_utc - timedelta(seconds=10)
+        ),
+        issued_at_utc=(
+            case[3].issued_at_utc - timedelta(seconds=10)
+        ),
+    )
+
+    before = persistent_revocation_store.verify_integrity()
+
+    with pytest.raises(
+        HistoricalRevocationStoreError,
+        match="REVOCATION_ROLLBACK_DETECTED",
+    ):
+        assess(
+            case,
+            evidence=older,
+            revocation_store=persistent_revocation_store,
+        )
+
+    assert persistent_revocation_store.verify_integrity() == before
+
+
+def test_persistent_signed_revoked_is_recorded(
+    case,
+    persistent_revocation_store,
+):
+    before = persistent_revocation_store.verify_integrity()
+
+    revoked = replace(
+        case[3],
+        evidence_id="SIGNED_REVOCATION",
+        status="REVOKED",
+        revoked_at_utc=case[3].observed_at_utc,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="AUTHORITY_REVOCATION_CONFIRMED_DECLARED",
+    ):
+        assess(
+            case,
+            evidence=revoked,
+            revocation_store=persistent_revocation_store,
+        )
+
+    after = persistent_revocation_store.verify_integrity()
+
+    assert after != before
+
+
+def test_persistent_signed_good_after_revoked_blocked(
+    case,
+    tmp_path,
+):
+    path = tmp_path / "permanent_block.sqlite3"
+
+    HistoricalRevocationStore.initialize(path)
+
+    revoked = replace(
+        case[3],
+        evidence_id="SIGNED_REVOCATION",
+        status="REVOKED",
+        revoked_at_utc=case[3].observed_at_utc,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="AUTHORITY_REVOCATION_CONFIRMED_DECLARED",
+    ):
+        assess(
+            case,
+            evidence=revoked,
+            revocation_store=HistoricalRevocationStore(path),
+        )
+
+    newer_good = replace(
+        case[3],
+        evidence_id="NEWER_SIGNED_GOOD",
+        observed_at_utc=(
+            case[3].observed_at_utc + timedelta(seconds=10)
+        ),
+        issued_at_utc=(
+            case[3].issued_at_utc + timedelta(seconds=10)
+        ),
+    )
+
+    reopened = HistoricalRevocationStore(path)
+
+    before = reopened.verify_integrity()
+
+    with pytest.raises(
+        HistoricalRevocationStoreError,
+        match="REVOCATION_PERMANENT_BLOCK",
+    ):
+        assess(
+            case,
+            evidence=newer_good,
+            revocation_store=reopened,
+        )
+
+    assert reopened.verify_integrity() == before
+
+
+def test_persistent_signed_unknown_is_recorded(
+    case,
+    persistent_revocation_store,
+):
+    before = persistent_revocation_store.verify_integrity()
+
+    unknown = replace(
+        case[3],
+        evidence_id="SIGNED_UNKNOWN",
+        status="UNKNOWN",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="AUTHORITY_REVOCATION_STATUS_UNKNOWN",
+    ):
+        assess(
+            case,
+            evidence=unknown,
+            revocation_store=persistent_revocation_store,
+        )
+
+    after = persistent_revocation_store.verify_integrity()
+
+    assert after != before

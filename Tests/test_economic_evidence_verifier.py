@@ -2228,12 +2228,53 @@ def test_b45c12b3_authority_integrated_v2(tmp_path, case):
     "missing_journal_approval",
     "revoked_journal_approval",
     "invalid_economic_signature",
+    "persistent_valid",
+    "persistent_reopen",
+    "persistent_wrong_authority",
+    "persistent_revoked",
+    "persistent_unknown",
+    "persistent_rollback",
+    "checkpoint_valid",
+    "checkpoint_required_missing",
+    "checkpoint_invalid_signature",
+    "checkpoint_wrong_custodian",
+    "checkpoint_pending",
+    "checkpoint_replay",
+    "checkpoint_missing_store",
+    "checkpoint_negative_revocation",
 ])
 def test_b45c18c_integrated_historical_evidence_v3(
     tmp_path, case
 ):
     import hashlib
     import json
+
+    from Database.historical_revocation_store import (
+        HistoricalRevocationStore,
+        HistoricalRevocationStoreError,
+    )
+
+    checkpoint_case = case.startswith("checkpoint_")
+
+    persistent_case = (
+        case.startswith("persistent_")
+        or (
+            checkpoint_case
+            and case != "checkpoint_missing_store"
+        )
+    )
+    revocation_store = None
+    revocation_store_path = (
+        tmp_path / "v3-revocation-history.sqlite3"
+    )
+
+    if persistent_case:
+        HistoricalRevocationStore.initialize(
+            revocation_store_path
+        )
+        revocation_store = HistoricalRevocationStore(
+            revocation_store_path
+        )
 
     from dataclasses import replace
     from datetime import timedelta
@@ -2273,6 +2314,9 @@ def test_b45c18c_integrated_historical_evidence_v3(
         canonical_historical_authority_custody,
         canonical_historical_custody_manifest,
         historical_signed_subject_sha256,
+        HistoricalRevocationCheckpointEvidence,
+        HistoricalRevocationCheckpointRequest,
+        canonical_historical_revocation_checkpoint,
     )
 
     def digest(content):
@@ -2530,7 +2574,10 @@ def test_b45c18c_integrated_historical_evidence_v3(
 
         revocation_root = (
             other
-            if case == "revocation_wrong_authority"
+            if case in (
+                "revocation_wrong_authority",
+                "persistent_wrong_authority",
+            )
             else authority
         )
 
@@ -2844,6 +2891,8 @@ def test_b45c18c_integrated_historical_evidence_v3(
             reports_before = journal.list_reports()
             events_before = journal.list_events()
 
+            checkpoint_options = {}
+
             def assess():
                 return (
                     assess_integrated_historical_economic_evidence_v3(
@@ -2865,6 +2914,7 @@ def test_b45c18c_integrated_historical_evidence_v3(
                         expected_responder_fingerprint=responder.fingerprint,
                         revocation_evidence=revocation,
                         revocation_signature=revocation_signature,
+                        revocation_store=revocation_store,
                         max_observation_age_seconds=120,
                         timestamp_registry=timestamp_registry,
                         expected_timestamp_authority_id=timestamp_root.authority_id,
@@ -2893,6 +2943,7 @@ def test_b45c18c_integrated_historical_evidence_v3(
                         minimum_retain_until_utc=(
                             assessed_at + timedelta(days=180)
                         ),
+                        **checkpoint_options,
                         **scope,
                     )
                 )
@@ -2946,7 +2997,319 @@ def test_b45c18c_integrated_historical_evidence_v3(
                     "HISTORICAL_SIGNATURE_VERIFICATION_FAILED",
             }
 
-            if case in errors:
+            if checkpoint_case:
+
+                checkpoint_options[
+                    "require_revocation_checkpoint"
+                ] = True
+
+                if case in (
+                    "checkpoint_missing_store",
+                    "checkpoint_required_missing",
+                ):
+                    reason = (
+                        "HISTORICAL_V3_CHECKPOINT_STORE_REQUIRED"
+                        if case == "checkpoint_missing_store"
+                        else "HISTORICAL_V3_CHECKPOINT_INPUTS_REQUIRED"
+                    )
+
+                    with pytest.raises(ValueError, match=reason):
+                        assess()
+
+                else:
+                    checkpoint_options.clear()
+
+                    initial = assess()
+
+                    assert initial["revocation_assessment"][
+                        "local_revocation_history_checked"
+                    ] is True
+
+                    confirmed = revocation_store.checkpoint()
+
+                    assert confirmed["event_count"] == 1
+
+                    if case == "checkpoint_pending":
+                        confirmed = dict(confirmed)
+                        confirmed["event_count"] = 0
+                        confirmed["chain_head_sha256"] = "0" * 64
+
+                    wrong_custodian = (
+                        case == "checkpoint_wrong_custodian"
+                    )
+
+                    request_custodian_id = (
+                        "WRONG_CUSTODIAN"
+                        if wrong_custodian
+                        else custodian.authority_id
+                    )
+
+                    request = HistoricalRevocationCheckpointRequest(
+                        archive_id=confirmed["archive_id"],
+                        custodian_id=request_custodian_id,
+                        custodian_key_id=custodian.key_id,
+                        custodian_key_fingerprint=custodian.fingerprint,
+                        max_response_age_seconds=300,
+                    )
+
+                    request_payload = request.request_payload()
+
+                    requested = datetime.fromisoformat(
+                        request_payload["requested_at_utc"]
+                    )
+
+                    checkpoint_evidence = (
+                        HistoricalRevocationCheckpointEvidence(
+                            checkpoint_id="V3_CHECKPOINT_A",
+                            archive_id=confirmed["archive_id"],
+                            event_count=confirmed["event_count"],
+                            chain_head_sha256=(
+                                confirmed["chain_head_sha256"]
+                            ),
+                            custodian_id=request_custodian_id,
+                            custodian_key_id=custodian.key_id,
+                            custodian_key_fingerprint=(
+                                custodian.fingerprint
+                            ),
+                            request_nonce=(
+                                request_payload["request_nonce"]
+                            ),
+                            requested_at_utc=requested,
+                            issued_at_utc=requested,
+                            expires_at_utc=(
+                                requested + timedelta(minutes=10)
+                            ),
+                        )
+                    )
+
+                    checkpoint_signature = custodian_private.sign(
+                        canonical_historical_revocation_checkpoint(
+                            checkpoint_evidence
+                        )
+                    )
+
+                    if case == "checkpoint_invalid_signature":
+                        checkpoint_signature = (
+                            bytes([checkpoint_signature[0] ^ 1])
+                            + checkpoint_signature[1:]
+                        )
+
+                    checkpoint_options.update({
+                        "require_revocation_checkpoint": True,
+                        "revocation_checkpoint_request": request,
+                        "revocation_checkpoint_evidence":
+                            checkpoint_evidence,
+                        "revocation_checkpoint_signature":
+                            checkpoint_signature,
+                    })
+
+                    if case == "checkpoint_negative_revocation":
+                        revocation = replace(
+                            revocation,
+                            evidence_id="CHECKPOINT_REVOKED",
+                            status="REVOKED",
+                            revoked_at_utc=revocation.observed_at_utc,
+                        )
+
+                        revocation_signature = responder_private.sign(
+                            canonical_historical_authority_revocation(
+                                revocation
+                            )
+                        )
+
+                        with pytest.raises(
+                            ValueError,
+                            match="AUTHORITY_REVOCATION_CONFIRMED_DECLARED",
+                        ):
+                            assess()
+
+                        assert revocation_store.checkpoint()[
+                            "event_count"
+                        ] == 2
+
+                        assert request.consumed is False
+
+                    elif case in (
+                        "checkpoint_invalid_signature",
+                        "checkpoint_wrong_custodian",
+                        "checkpoint_pending",
+                    ):
+                        reasons = {
+                            "checkpoint_invalid_signature":
+                                "SIGNATURE_FAILED",
+                            "checkpoint_wrong_custodian":
+                                "HISTORICAL_V3_CHECKPOINT_CUSTODIAN_MISMATCH",
+                            "checkpoint_pending":
+                                "HISTORICAL_V3_CHECKPOINT_CONFIRMATION_PENDING",
+                        }
+
+                        with pytest.raises(
+                            ValueError, match=reasons[case]
+                        ):
+                            assess()
+
+                        assert request.consumed is (
+                            not wrong_custodian
+                        )
+
+                    else:
+                        result = assess()
+
+                        assert result["status"] == (
+                            "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+                        )
+
+                        assert result[
+                            "declared_revocation_checkpoint_reconciled"
+                        ] is True
+
+                        component = result[
+                            "revocation_checkpoint_assessment"
+                        ]
+
+                        assert component["local_checkpoint"] == confirmed
+                        assert component["declared_checkpoint"] == confirmed
+
+                        assert component[
+                            "external_confirmation_pending"
+                        ] is False
+
+                        assessment_digest(component)
+                        assessment_digest(result)
+
+                        assert result[
+                            "revocation_checkpoint_assessment_sha256"
+                        ] == component["assessment_sha256"]
+
+                        for field in (
+                            "independent_checkpoint_current_verified",
+                            "independent_revocation_status_verified",
+                            "revocation_rollback_protection_verified",
+                            "source_authenticated",
+                            "model_eligible",
+                            "execution_authorized",
+                            "promotion_authorized",
+                            "release_authorized",
+                        ):
+                            assert result[field] is False
+
+                        assert request.consumed is True
+
+                        if case == "checkpoint_replay":
+                            with pytest.raises(
+                                ValueError,
+                                match="ALREADY_CONSUMED",
+                            ):
+                                assess()
+
+                    if case != "checkpoint_negative_revocation":
+                        assert revocation_store.checkpoint()[
+                            "event_count"
+                        ] == 1
+
+            elif case == "persistent_wrong_authority":
+                before = revocation_store.verify_integrity()
+
+                with pytest.raises(
+                    ValueError,
+                    match="HISTORICAL_V3_REVOCATION_AUTHORITY_MISMATCH",
+                ):
+                    assess()
+
+                assert revocation_store.verify_integrity() == before
+
+            elif case in (
+                "persistent_revoked",
+                "persistent_unknown",
+                "persistent_rollback",
+            ):
+                initial = assess()
+
+                assert initial["revocation_assessment"][
+                    "local_revocation_history_checked"
+                ] is True
+
+                original_revocation = revocation
+                original_signature = revocation_signature
+
+                before = revocation_store.verify_integrity()
+
+                if case == "persistent_revoked":
+                    revocation = replace(
+                        original_revocation,
+                        evidence_id="PERSISTENT_REVOKED",
+                        status="REVOKED",
+                        revoked_at_utc=(
+                            original_revocation.observed_at_utc
+                        ),
+                    )
+
+                    reason = (
+                        "AUTHORITY_REVOCATION_CONFIRMED_DECLARED"
+                    )
+
+                elif case == "persistent_unknown":
+                    revocation = replace(
+                        original_revocation,
+                        evidence_id="PERSISTENT_UNKNOWN",
+                        status="UNKNOWN",
+                    )
+
+                    reason = (
+                        "AUTHORITY_REVOCATION_STATUS_UNKNOWN"
+                    )
+
+                else:
+                    revocation = replace(
+                        original_revocation,
+                        evidence_id="PERSISTENT_NEWER_GOOD",
+                        observed_at_utc=(
+                            original_revocation.observed_at_utc
+                            + timedelta(seconds=1)
+                        ),
+                        issued_at_utc=(
+                            original_revocation.issued_at_utc
+                            + timedelta(seconds=1)
+                        ),
+                    )
+
+                    reason = "AUTHORITY_TIMESTAMP_SUBJECT_MISMATCH"
+
+                revocation_signature = responder_private.sign(
+                    canonical_historical_authority_revocation(
+                        revocation
+                    )
+                )
+
+                with pytest.raises(ValueError, match=reason):
+                    assess()
+
+                after = revocation_store.verify_integrity()
+
+                assert after != before
+
+                revocation = original_revocation
+                revocation_signature = original_signature
+
+                revocation_store = HistoricalRevocationStore(
+                    revocation_store_path
+                )
+
+                expected_reason = (
+                    "REVOCATION_PERMANENT_BLOCK"
+                    if case == "persistent_revoked"
+                    else "REVOCATION_ROLLBACK_DETECTED"
+                )
+
+                with pytest.raises(
+                    HistoricalRevocationStoreError,
+                    match=expected_reason,
+                ):
+                    assess()
+
+                assert revocation_store.verify_integrity() == after
+
+            elif case in errors:
                 with pytest.raises(
                     ValueError, match=errors[case]
                 ):
@@ -2961,6 +3324,49 @@ def test_b45c18c_integrated_historical_evidence_v3(
 
             else:
                 result = assess()
+
+                if persistent_case:
+                    component = result["revocation_assessment"]
+
+                    assert component[
+                        "local_revocation_history_checked"
+                    ] is True
+
+                    revocation_receipt = component[
+                        "local_revocation_persistence_receipt"
+                    ]
+
+                    assert revocation_receipt["sequence"] == 1
+                    assert revocation_receipt["declared_status"] == "GOOD"
+
+                    assert (
+                        revocation_receipt["evidence_sha256"]
+                        == component["evidence_sha256"]
+                    )
+
+                    assert (
+                        "idempotent_replay" not in revocation_receipt
+                    )
+
+                    assert result[
+                        "revocation_rollback_protection_verified"
+                    ] is False
+
+                    if case == "persistent_reopen":
+                        before = (
+                            revocation_store.verify_integrity()
+                        )
+
+                        revocation_store = HistoricalRevocationStore(
+                            revocation_store_path
+                        )
+
+                        assert assess() == result
+
+                        assert (
+                            revocation_store.verify_integrity()
+                            == before
+                        )
 
                 assert result["status"] == (
                     "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"

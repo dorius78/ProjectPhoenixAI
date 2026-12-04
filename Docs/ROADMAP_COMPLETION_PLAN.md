@@ -2355,3 +2355,42 @@ of this checkpoint.
 
 Continue from the existing official roadmap after
 B45C19 Git consolidation.
+
+
+---
+
+<!-- B45C21B_DOCUMENTATION_20261204 -->
+## Phase 3 progress update - V10.5 B45C21B
+
+Date: 2026-12-04
+
+This entry updates implementation progress only.
+The unified official roadmap and its eleven phases remain
+unchanged.
+
+Completed implementation and offline validation:
+- Persistent historical authority revocation history.
+- Local archive continuity and rollback detection.
+- Approved historical revocation schema migration.
+- Signed custodian checkpoint assessment.
+- Single-use nonce-bound checkpoint requests.
+- Strict V3 checkpoint reconciliation.
+- Coordinated regression: 446 passed, zero failures.
+
+Remaining Phase 3 gates:
+- Independent external source acquisition and authentication.
+- Independent authority and role-key ownership verification.
+- Independent revocation status verification.
+- Independent current checkpoint retrieval and verification.
+- External archive continuity and immutability evidence.
+- Trusted external timestamps and independent custody.
+- Direct coverage of remaining chronology boundaries.
+- Full project regression before applicable release gates.
+- Scientific validation policy approval and activation.
+
+Local and declared cryptographic verification does not
+establish independent external authenticity.
+
+No new roadmap phases or duplicate subsystems introduced.
+Multi-broker and multi-prop firm priorities remain unchanged.
+Release authorized: FALSE.

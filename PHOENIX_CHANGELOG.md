@@ -1204,3 +1204,39 @@ Authorization remains disabled.
 - Checkpoint tecnico invariato: B45C20G1 PASS.
 - Prossimo passaggio tecnico: B45C20G2.
 - Release authorization: FALSE.
+
+
+---
+
+<!-- B45C21B_DOCUMENTATION_20261204 -->
+## V10.5 - B45C20 / B45C21 - 2026-12-04
+
+Added:
+- Database/historical_revocation_store.py
+- Tests/test_historical_revocation_store.py
+- Tests/test_historical_revocation_checkpoint.py
+
+Updated:
+- Core/mt5_broker_trust_registry.py
+- Core/economic_evidence_verifier.py
+- Tests/test_historical_authority_revocation.py
+- Tests/test_economic_evidence_verifier.py
+
+Implemented persistent revocation history, archive identity,
+approved schema migration, hash-chain checkpoints, signed
+custodian checkpoint assessment, single-use requests and
+strict V3 reconciliation.
+
+Validation milestones:
+- B45C20G4B3: 34 tests passed.
+- B45C20G4E1: 241 tests passed.
+- B45C20G4E2B: 20 tests passed.
+- B45C20G4E3B: 8 integrated checkpoint tests passed.
+- B45C20G4F: 446 tests passed in coordinated regression.
+- B45C21A: 20 backup files verified.
+
+Test counts from separate runs overlap and must not be
+interpreted as a count of unique tests.
+
+No independent external custodian certified.
+No policy activation or trading release.

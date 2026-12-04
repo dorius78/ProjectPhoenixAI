@@ -4376,3 +4376,52 @@ Prossimo passaggio: B45C20G2.
 Consolidamento esclusivamente documentale.
 Nessuna attivazione operativa.
 RELEASE AUTHORIZED: FALSE.
+
+
+---
+
+<!-- B45C21B_DOCUMENTATION_20261204 -->
+## V10.5 - B45C21B - Historical revocation continuity
+
+Date: 2026-12-04
+
+Development checkpoint: B45C20G4F PASS.
+Consolidated backup: B45C21A PASS.
+
+Phase 3 - Historical Market Research:
+- Persistent historical authority revocation store implemented.
+- Superseded GOOD evidence and permanent revocation blocking implemented.
+- Archive identity and hash-chain continuity checkpoints implemented.
+- Explicit V1 to V2 migration with approved baseline implemented.
+- Signed custodian checkpoint protocol implemented.
+- Single-use nonce-bound checkpoint requests implemented.
+- Pending checkpoint confirmation blocks strict V3 assessment.
+- Strict checkpoint reconciliation integrated into V3.
+- Legacy preliminary assessment remains non-authorizing.
+
+Validation:
+- 446 tests passed across eight related test modules.
+- Zero failures.
+- Seven development files verified.
+- 582 workspace files unchanged during final regression.
+- Full project regression not performed at this checkpoint.
+
+Remaining limitations:
+- Independent external custodian not verified.
+- Independent current checkpoint not verified.
+- Full archive rollback protection requires an independently
+  retained and authenticated current checkpoint.
+- External source authenticity and independent role ownership
+  remain unverified.
+- Scientific validation policy remains inactive.
+
+Safety:
+- Source authenticated: FALSE.
+- Model eligible: FALSE.
+- Execution authorized: FALSE.
+- Promotion authorized: FALSE.
+- Release authorized: FALSE.
+- DEMO and LIVE trading authorization unchanged.
+
+Next: B45C21C controlled Git consolidation.
+Subsequent development follows the unified official roadmap.

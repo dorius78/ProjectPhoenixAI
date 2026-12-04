@@ -1986,3 +1986,55 @@ Consolidation manifest:
 `C:\PhoenixAI_SafeBackups\V105_B45C19A_CONSOLIDATION_20261204_092434_712125\B45C19A_CHECKPOINT.json`
 
 Release authorization: FALSE.
+
+
+---
+
+<!-- B45C21B_DOCUMENTATION_20261204 -->
+## V10.5 - B45C20G4F - Final coordinated regression
+
+Date: 2026-12-04
+Result: PASS
+
+Modules:
+- Tests/test_historical_revocation_store.py
+- Tests/test_historical_revocation_checkpoint.py
+- Tests/test_historical_authority.py
+- Tests/test_historical_authority_acquisition.py
+- Tests/test_historical_authority_revocation.py
+- Tests/test_historical_authority_timestamp.py
+- Tests/test_historical_authority_custody.py
+- Tests/test_economic_evidence_verifier.py
+
+Results:
+- Passed: 446
+- Failed: 0
+- Exit code: 0
+- Pytest duration: 259.78 seconds
+- Protected workspace files: 582 unchanged
+- Development files: 7 verified
+
+Coverage includes persistence, rollback detection, archive
+identity, migration, signed checkpoint binding, nonce replay,
+concurrent request consumption, pending confirmation and
+strict integrated V3 checkpoint assessment.
+
+Evidence:
+C:/PhoenixAI_SafeBackups/V105_B45C20G4F_20261204_141034_415354/PYTEST_REPORT.txt
+
+Report SHA256:
+645730EA62D3B30C5155B4F6E5C6BFFC55A3FE639BB8F6F09658FC02D304007C
+
+Workspace manifest SHA256:
+3AA268E7A22A8C33E8948E83D7D7E99AFD2B23E4A5F45D2CCEE25841A36BF4B8
+
+Consolidated backup:
+V105_B45C21A_CONSOLIDATED_20261204_141609_167141
+
+Backup manifest SHA256:
+B5B905EE3D106997613D91745B66DF712FBC1E5E353F08CA95F29C624539792D
+
+Full project regression: NOT PERFORMED.
+Independent external validation: NOT PERFORMED.
+Policy activation: NOT PERFORMED.
+Release authorized: FALSE.

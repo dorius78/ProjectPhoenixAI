@@ -1655,6 +1655,11 @@ def assess_integrated_historical_economic_evidence_v3(
     custody_manifest,
     custody_signature,
     minimum_retain_until_utc,
+    revocation_store=None,
+    require_revocation_checkpoint=False,
+    revocation_checkpoint_request=None,
+    revocation_checkpoint_evidence=None,
+    revocation_checkpoint_signature=None,
 ):
     """Integrate declared historical evidence without granting trust.
 
@@ -1674,6 +1679,7 @@ def assess_integrated_historical_economic_evidence_v3(
         canonical_historical_authority_attestation,
         canonical_historical_authority_revocation,
         historical_signed_subject_sha256,
+        HistoricalRevocationCheckpointRequest,
     )
 
     def digest(payload):
@@ -1798,6 +1804,20 @@ def assess_integrated_historical_economic_evidence_v3(
             "HISTORICAL_V3_AUTHORITY_ACQUIRED_AFTER_ISSUANCE"
         )
 
+    canonical_historical_authority_revocation(
+        revocation_evidence
+    )
+
+    require_equal(
+        (
+            revocation_evidence.authority_id,
+            revocation_evidence.authority_key_id,
+            revocation_evidence.authority_key_fingerprint,
+        ),
+        authority_identity,
+        "HISTORICAL_V3_REVOCATION_AUTHORITY_MISMATCH",
+    )
+
     revocation = assess_historical_authority_revocation(
         revocation_evidence,
         authority_registry=authority_registry,
@@ -1812,6 +1832,7 @@ def assess_integrated_historical_economic_evidence_v3(
         max_observation_age_seconds=(
             max_observation_age_seconds
         ),
+        revocation_store=revocation_store,
     )
 
     revocation_digest = verify_assessment(
@@ -2124,6 +2145,168 @@ def assess_integrated_historical_economic_evidence_v3(
             "HISTORICAL_V3_ROLE_KEYS_NOT_SEPARATE"
         )
 
+    # B45C20G4D2 - Optional strict checkpoint reconciliation.
+
+    checkpoint_assessment = None
+    checkpoint_digest = None
+
+    if type(require_revocation_checkpoint) is not bool:
+        raise ValueError(
+            "HISTORICAL_V3_CHECKPOINT_POLICY_INVALID"
+        )
+
+    checkpoint_inputs = (
+        revocation_checkpoint_request,
+        revocation_checkpoint_evidence,
+        revocation_checkpoint_signature,
+    )
+
+    checkpoint_requested = (
+        require_revocation_checkpoint
+        or any(
+            item is not None
+            for item in checkpoint_inputs
+        )
+    )
+
+    if checkpoint_requested:
+
+        if revocation_store is None:
+            raise ValueError(
+                "HISTORICAL_V3_CHECKPOINT_STORE_REQUIRED"
+            )
+
+        if any(
+            item is None
+            for item in checkpoint_inputs
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_CHECKPOINT_INPUTS_REQUIRED"
+            )
+
+        if (
+            type(revocation_checkpoint_request)
+            is not HistoricalRevocationCheckpointRequest
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_CHECKPOINT_REQUEST_INVALID"
+            )
+
+        request_payload = (
+            revocation_checkpoint_request.request_payload()
+        )
+
+        require_equal(
+            (
+                request_payload["custodian_id"],
+                request_payload["custodian_key_id"],
+                request_payload[
+                    "custodian_key_fingerprint"
+                ],
+            ),
+            (
+                expected_custodian_id,
+                expected_custodian_key_id,
+                expected_custodian_fingerprint,
+            ),
+            "HISTORICAL_V3_CHECKPOINT_CUSTODIAN_MISMATCH",
+        )
+
+        checkpoint_assessment = (
+            revocation_checkpoint_request.consume(
+                revocation_checkpoint_evidence,
+                signature=revocation_checkpoint_signature,
+                custodian_registry=custodian_registry,
+                revocation_store=revocation_store,
+            )
+        )
+
+        if (
+            checkpoint_assessment.get(
+                "external_confirmation_pending"
+            ) is not False
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_CHECKPOINT_CONFIRMATION_PENDING"
+            )
+
+        checkpoint_digest = verify_assessment(
+            checkpoint_assessment,
+            "PRELIMINARY_DECLARED_CHECKPOINT_COHERENT",
+        )
+
+        require_equal(
+            checkpoint_assessment[
+                "local_checkpoint"
+            ],
+            checkpoint_assessment[
+                "declared_checkpoint"
+            ],
+            "HISTORICAL_V3_CHECKPOINT_HEAD_MISMATCH",
+        )
+
+        if (
+            checkpoint_assessment.get(
+                "local_prefix_verified"
+            ) is not True
+            or checkpoint_assessment.get(
+                "local_head_matches_declared"
+            ) is not True
+            or checkpoint_assessment.get(
+                "pending_event_count"
+            ) != 0
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_CHECKPOINT_INCOHERENT"
+            )
+
+        persistence = revocation.get(
+            "local_revocation_persistence_receipt"
+        )
+
+        if (
+            type(persistence) is not dict
+            or persistence.get("declared_status") != "GOOD"
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_CHECKPOINT_RECEIPT_REQUIRED"
+            )
+
+        confirmed_head = checkpoint_assessment[
+            "declared_checkpoint"
+        ]
+
+        # Conservative rule: the current GOOD event must
+        # be the exact confirmed archive head.
+
+        require_equal(
+            persistence["sequence"],
+            confirmed_head["event_count"],
+            "HISTORICAL_V3_CHECKPOINT_EVENT_COUNT_MISMATCH",
+        )
+
+        require_equal(
+            persistence["event_sha256"],
+            confirmed_head["chain_head_sha256"],
+            "HISTORICAL_V3_CHECKPOINT_EVENT_HASH_MISMATCH",
+        )
+
+        require_equal(
+            persistence["evidence_sha256"],
+            revocation["evidence_sha256"],
+            "HISTORICAL_V3_CHECKPOINT_EVIDENCE_MISMATCH",
+        )
+
+        final_checkpoint = revocation_store.checkpoint(
+            expected=confirmed_head
+        )
+
+        require_equal(
+            final_checkpoint,
+            confirmed_head,
+            "HISTORICAL_V3_CHECKPOINT_CHANGED",
+        )
+
     result = {
         "protocol":
             "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V3",
@@ -2169,6 +2352,16 @@ def assess_integrated_historical_economic_evidence_v3(
         "promotion_authorized": False,
         "release_authorized": False,
     }
+
+    if checkpoint_requested:
+        result.update({
+            "declared_revocation_checkpoint_reconciled": True,
+            "revocation_checkpoint_assessment":
+                checkpoint_assessment,
+            "revocation_checkpoint_assessment_sha256":
+                checkpoint_digest,
+            "independent_checkpoint_current_verified": False,
+        })
 
     result["assessment_sha256"] = digest(result)
 

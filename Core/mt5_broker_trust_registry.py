@@ -979,6 +979,7 @@ def assess_historical_authority_revocation(
     signature,
     assessed_at_utc,
     max_observation_age_seconds,
+    revocation_store=None,
 ):
     """Assess signed declared status without granting external trust."""
 
@@ -1133,6 +1134,38 @@ def assess_historical_authority_revocation(
             "AUTHORITY_REVOCATION_CRYPTOGRAPHIC_ERROR"
         ) from error
 
+
+    persistence_receipt = None
+
+    if revocation_store is not None:
+        from Database.historical_revocation_store import (
+            HistoricalRevocationStore,
+        )
+
+        if type(revocation_store) is not HistoricalRevocationStore:
+            raise ValueError("AUTHORITY_REVOCATION_STORE_INVALID")
+
+        persistence_receipt = (
+            revocation_store.record_verified_declaration(
+                authority_id=evidence.authority_id,
+                authority_key_id=evidence.authority_key_id,
+                authority_key_fingerprint=(
+                    evidence.authority_key_fingerprint
+                ),
+                evidence_id=evidence.evidence_id,
+                evidence_sha256=_authority_hashlib.sha256(
+                    payload
+                ).hexdigest(),
+                observed_at_utc=evidence.observed_at_utc,
+                issued_at_utc=evidence.issued_at_utc,
+                status=evidence.status,
+            )
+        )
+
+    if persistence_receipt is not None:
+        persistence_receipt = dict(persistence_receipt)
+        persistence_receipt.pop("idempotent_replay", None)
+
     if evidence.status == "REVOKED":
         raise ValueError("AUTHORITY_REVOCATION_CONFIRMED_DECLARED")
 
@@ -1166,6 +1199,12 @@ def assess_historical_authority_revocation(
         "declared_responder_key_separate": True,
         "declared_revocation_signature_verified": True,
         "declared_revocation_evidence_current": True,
+        "local_revocation_history_checked": (
+            persistence_receipt is not None
+        ),
+        "local_revocation_persistence_receipt": (
+            persistence_receipt
+        ),
         "independent_responder_authority_verified": False,
         "independent_revocation_status_verified": False,
         "independent_acquisition_verified": False,
@@ -2033,3 +2072,637 @@ def assess_historical_authority_custody(
     )
 
     return result
+
+
+
+# B45C20G4C1 - Historical revocation checkpoint contract.
+
+@_authority_dataclass(frozen=True, slots=True)
+class HistoricalRevocationCheckpointEvidence:
+    """Declared custodian checkpoint; not independent trust proof."""
+
+    checkpoint_id: str
+    archive_id: str
+    event_count: int
+    chain_head_sha256: str
+    custodian_id: str
+    custodian_key_id: str
+    custodian_key_fingerprint: str
+    request_nonce: str
+    requested_at_utc: _authority_datetime
+    issued_at_utc: _authority_datetime
+    expires_at_utc: _authority_datetime
+
+
+def canonical_historical_revocation_checkpoint(evidence):
+    """Validate and serialize a domain-separated checkpoint declaration."""
+
+    import json
+
+    if type(evidence) is not HistoricalRevocationCheckpointEvidence:
+        raise ValueError("REVOCATION_CHECKPOINT_EVIDENCE_INVALID")
+
+    payload = {
+        "protocol": "PHX_HISTORICAL_REVOCATION_CUSTODIAN_CHECKPOINT_V1",
+        "purpose": "HISTORICAL_REVOCATION_ARCHIVE_CONTINUITY",
+    }
+
+    for name in (
+        "checkpoint_id",
+        "custodian_id",
+        "custodian_key_id",
+    ):
+        value = getattr(evidence, name)
+        _validate_authority_identity(value)
+        payload[name] = value
+
+    if (
+        type(evidence.archive_id) is not str
+        or not _authority_re.fullmatch(
+            r"[0-9a-f]{32}", evidence.archive_id
+        )
+    ):
+        raise ValueError("REVOCATION_CHECKPOINT_ARCHIVE_INVALID")
+
+    payload["archive_id"] = evidence.archive_id
+
+    if (
+        type(evidence.event_count) is not int
+        or not 0 <= evidence.event_count <= 9223372036854775807
+    ):
+        raise ValueError("REVOCATION_CHECKPOINT_COUNT_INVALID")
+
+    payload["event_count"] = evidence.event_count
+
+    for name in (
+        "chain_head_sha256",
+        "custodian_key_fingerprint",
+        "request_nonce",
+    ):
+        value = getattr(evidence, name)
+
+        if (
+            type(value) is not str
+            or not _authority_re.fullmatch(
+                r"[0-9a-f]{64}", value
+            )
+        ):
+            raise ValueError(
+                "REVOCATION_CHECKPOINT_HASH_INVALID:" + name
+            )
+
+        payload[name] = value
+
+    if (
+        evidence.event_count == 0
+        and evidence.chain_head_sha256 != "0" * 64
+    ):
+        raise ValueError("REVOCATION_CHECKPOINT_GENESIS_INVALID")
+
+    if (
+        evidence.event_count > 0
+        and evidence.chain_head_sha256 == "0" * 64
+    ):
+        raise ValueError("REVOCATION_CHECKPOINT_HEAD_INVALID")
+
+    for name in (
+        "requested_at_utc",
+        "issued_at_utc",
+        "expires_at_utc",
+    ):
+        value = getattr(evidence, name)
+        _validate_authority_time(value)
+
+        payload[name] = value.isoformat(
+            timespec="microseconds"
+        )
+
+    if not (
+        evidence.requested_at_utc
+        <= evidence.issued_at_utc
+        < evidence.expires_at_utc
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_CHRONOLOGY_INVALID"
+        )
+
+    return json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+
+
+# B45C20G4C2 - Declared custodian checkpoint verification.
+
+def generate_historical_revocation_checkpoint_nonce():
+    """Generate an unpredictable 256-bit request challenge."""
+
+    import secrets
+
+    return secrets.token_hex(32)
+
+
+def assess_historical_revocation_checkpoint(
+    evidence,
+    *,
+    custodian_registry,
+    expected_custodian_id,
+    expected_custodian_key_id,
+    expected_custodian_fingerprint,
+    expected_archive_id,
+    expected_request_nonce,
+    expected_requested_at_utc,
+    signature,
+    assessed_at_utc,
+    max_response_age_seconds,
+):
+    """Verify a declared response without establishing external trust."""
+
+    import hmac
+    from datetime import timedelta
+
+    from cryptography.exceptions import (
+        InvalidSignature,
+        UnsupportedAlgorithm,
+    )
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PublicKey,
+    )
+
+    payload = canonical_historical_revocation_checkpoint(
+        evidence
+    )
+
+    if type(custodian_registry) is not HistoricalAuthorityRegistry:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_REGISTRY_INVALID"
+        )
+
+    _validate_authority_identity(expected_custodian_id)
+    _validate_authority_identity(expected_custodian_key_id)
+
+    for value in (
+        expected_custodian_fingerprint,
+        expected_request_nonce,
+    ):
+        if (
+            type(value) is not str
+            or not _authority_re.fullmatch(
+                r"[0-9a-f]{64}", value
+            )
+        ):
+            raise ValueError(
+                "REVOCATION_CHECKPOINT_EXPECTATION_INVALID"
+            )
+
+    if (
+        type(expected_archive_id) is not str
+        or not _authority_re.fullmatch(
+            r"[0-9a-f]{32}", expected_archive_id
+        )
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_EXPECTED_ARCHIVE_INVALID"
+        )
+
+    _validate_authority_time(expected_requested_at_utc)
+    _validate_authority_time(assessed_at_utc)
+
+    if (
+        type(max_response_age_seconds) is not int
+        or not 1 <= max_response_age_seconds <= 3600
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_MAX_AGE_INVALID"
+        )
+
+    if (
+        type(signature) is not bytes
+        or len(signature) != 64
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_SIGNATURE_INVALID"
+        )
+
+    if (
+        evidence.custodian_id != expected_custodian_id
+        or evidence.custodian_key_id != expected_custodian_key_id
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_CUSTODIAN_MISMATCH"
+        )
+
+    if not hmac.compare_digest(
+        evidence.custodian_key_fingerprint,
+        expected_custodian_fingerprint,
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_KEY_PIN_MISMATCH"
+        )
+
+    if not hmac.compare_digest(
+        evidence.archive_id,
+        expected_archive_id,
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_ARCHIVE_MISMATCH"
+        )
+
+    if not hmac.compare_digest(
+        evidence.request_nonce,
+        expected_request_nonce,
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_NONCE_MISMATCH"
+        )
+
+    if evidence.requested_at_utc != expected_requested_at_utc:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_REQUEST_TIME_MISMATCH"
+        )
+
+    if not (
+        expected_requested_at_utc
+        <= evidence.issued_at_utc
+        <= assessed_at_utc
+        < evidence.expires_at_utc
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_RESPONSE_TIME_INVALID"
+        )
+
+    maximum_age = timedelta(
+        seconds=max_response_age_seconds
+    )
+
+    if (
+        assessed_at_utc - expected_requested_at_utc
+        > maximum_age
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_RESPONSE_STALE"
+        )
+
+    resolution = custodian_registry.resolve(
+        authority_id=expected_custodian_id,
+        key_id=expected_custodian_key_id,
+        assessed_at_utc=assessed_at_utc,
+    )
+
+    if resolution["status"] != "DECLARED_ROOT_MATCH":
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_CUSTODIAN:"
+            + resolution["reason"]
+        )
+
+    custodian = resolution["root"]
+
+    if not hmac.compare_digest(
+        custodian.fingerprint,
+        expected_custodian_fingerprint,
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_ACTUAL_PIN_MISMATCH"
+        )
+
+    if not (
+        custodian.valid_from_utc
+        <= evidence.issued_at_utc
+        < custodian.valid_until_utc
+    ):
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_KEY_TIME_INVALID"
+        )
+
+    try:
+        Ed25519PublicKey.from_public_bytes(
+            custodian.public_key_bytes
+        ).verify(signature, payload)
+
+    except InvalidSignature as error:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_SIGNATURE_FAILED"
+        ) from error
+
+    except (
+        ValueError,
+        TypeError,
+        UnsupportedAlgorithm,
+    ) as error:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_CRYPTOGRAPHIC_ERROR"
+        ) from error
+
+    return {
+        "protocol":
+            "PHX_HISTORICAL_REVOCATION_CHECKPOINT_ASSESSMENT_V1",
+        "status":
+            "PRELIMINARY_DECLARED_CHECKPOINT_SIGNATURE_VALID",
+        "checkpoint_id": evidence.checkpoint_id,
+        "checkpoint": {
+            "protocol":
+                "PHX_HISTORICAL_REVOCATION_CHECKPOINT_V1",
+            "archive_id": evidence.archive_id,
+            "event_count": evidence.event_count,
+            "chain_head_sha256":
+                evidence.chain_head_sha256,
+        },
+        "custodian_id": custodian.authority_id,
+        "custodian_key_id": custodian.key_id,
+        "custodian_key_fingerprint": custodian.fingerprint,
+        "request_nonce": evidence.request_nonce,
+        "requested_at_utc":
+            evidence.requested_at_utc.isoformat(),
+        "issued_at_utc":
+            evidence.issued_at_utc.isoformat(),
+        "expires_at_utc":
+            evidence.expires_at_utc.isoformat(),
+        "assessed_at_utc":
+            assessed_at_utc.isoformat(),
+        "checkpoint_evidence_sha256":
+            _authority_hashlib.sha256(payload).hexdigest(),
+        "checkpoint_signature_sha256":
+            _authority_hashlib.sha256(signature).hexdigest(),
+        "declared_custodian_signature_verified": True,
+        "declared_custodian_key_pin_matched": True,
+        "declared_archive_matched": True,
+        "declared_request_nonce_matched": True,
+        "declared_response_freshness_valid": True,
+        "independent_custodian_authority_verified": False,
+        "independent_checkpoint_current_verified": False,
+        "independent_revocation_status_verified": False,
+        "revocation_rollback_protection_verified": False,
+        "source_authenticated": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+
+
+# B45C20G4C3A - Signed checkpoint reconciliation.
+
+def reconcile_historical_revocation_checkpoint(
+    evidence,
+    *,
+    revocation_store,
+    custodian_registry,
+    expected_custodian_id,
+    expected_custodian_key_id,
+    expected_custodian_fingerprint,
+    expected_archive_id,
+    expected_request_nonce,
+    expected_requested_at_utc,
+    signature,
+    assessed_at_utc,
+    max_response_age_seconds,
+):
+    """Recompute signed evidence and reconcile the local archive.
+
+    Local consistency is not independent external authentication.
+    A coherent extension remains pending external confirmation.
+    """
+
+    from Database.historical_revocation_store import (
+        HistoricalRevocationStore,
+    )
+
+    if type(revocation_store) is not HistoricalRevocationStore:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_STORE_INVALID"
+        )
+
+    assessment = assess_historical_revocation_checkpoint(
+        evidence,
+        custodian_registry=custodian_registry,
+        expected_custodian_id=expected_custodian_id,
+        expected_custodian_key_id=expected_custodian_key_id,
+        expected_custodian_fingerprint=(
+            expected_custodian_fingerprint
+        ),
+        expected_archive_id=expected_archive_id,
+        expected_request_nonce=expected_request_nonce,
+        expected_requested_at_utc=expected_requested_at_utc,
+        signature=signature,
+        assessed_at_utc=assessed_at_utc,
+        max_response_age_seconds=max_response_age_seconds,
+    )
+
+    declared = assessment["checkpoint"]
+
+    local = revocation_store.checkpoint(
+        expected=declared
+    )
+
+    pending_count = (
+        local["event_count"]
+        - declared["event_count"]
+    )
+
+    if pending_count < 0:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_LOCAL_ROLLBACK"
+        )
+
+    coherent = local == declared
+
+    if pending_count == 0 and not coherent:
+        raise ValueError(
+            "REVOCATION_CHECKPOINT_LOCAL_HEAD_MISMATCH"
+        )
+
+    result = {
+        "protocol":
+            "PHX_HISTORICAL_REVOCATION_RECONCILIATION_V1",
+        "status": (
+            "PRELIMINARY_DECLARED_CHECKPOINT_COHERENT"
+            if coherent
+            else "PENDING_EXTERNAL_CHECKPOINT_CONFIRMATION"
+        ),
+        "checkpoint_assessment": assessment,
+        "declared_checkpoint": dict(declared),
+        "local_checkpoint": dict(local),
+        "local_prefix_verified": True,
+        "local_head_matches_declared": coherent,
+        "pending_event_count": pending_count,
+        "external_confirmation_pending": not coherent,
+        "declared_checkpoint_signature_verified": True,
+        "independent_custodian_authority_verified": False,
+        "independent_checkpoint_current_verified": False,
+        "independent_revocation_status_verified": False,
+        "revocation_rollback_protection_verified": False,
+        "source_authenticated": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    import json
+
+    result["assessment_sha256"] = (
+        _authority_hashlib.sha256(
+            json.dumps(
+                result,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+                allow_nan=False,
+            ).encode("ascii")
+        ).hexdigest()
+    )
+
+    return result
+
+
+
+# B45C20G4C3B - Single-use checkpoint request.
+
+class HistoricalRevocationCheckpointRequest:
+    """Process-local single-use custodian challenge."""
+
+    def __init__(
+        self,
+        *,
+        archive_id,
+        custodian_id,
+        custodian_key_id,
+        custodian_key_fingerprint,
+        max_response_age_seconds,
+    ):
+        import threading
+        from datetime import datetime, timezone
+
+        _validate_authority_identity(custodian_id)
+        _validate_authority_identity(custodian_key_id)
+
+        if (
+            type(archive_id) is not str
+            or not _authority_re.fullmatch(
+                r"[0-9a-f]{32}", archive_id
+            )
+        ):
+            raise ValueError(
+                "REVOCATION_REQUEST_ARCHIVE_INVALID"
+            )
+
+        if (
+            type(custodian_key_fingerprint) is not str
+            or not _authority_re.fullmatch(
+                r"[0-9a-f]{64}",
+                custodian_key_fingerprint,
+            )
+        ):
+            raise ValueError(
+                "REVOCATION_REQUEST_KEY_PIN_INVALID"
+            )
+
+        if (
+            type(max_response_age_seconds) is not int
+            or not 1 <= max_response_age_seconds <= 3600
+        ):
+            raise ValueError(
+                "REVOCATION_REQUEST_MAX_AGE_INVALID"
+            )
+
+        self._archive_id = archive_id
+        self._custodian_id = custodian_id
+        self._custodian_key_id = custodian_key_id
+        self._custodian_key_fingerprint = (
+            custodian_key_fingerprint
+        )
+        self._max_response_age_seconds = (
+            max_response_age_seconds
+        )
+        self._nonce = (
+            generate_historical_revocation_checkpoint_nonce()
+        )
+        self._requested_at = datetime.now(timezone.utc)
+        self._consumed = False
+        self._lock = threading.Lock()
+
+    @property
+    def consumed(self):
+        with self._lock:
+            return self._consumed
+
+    def request_payload(self):
+        with self._lock:
+            if self._consumed:
+                raise ValueError(
+                    "REVOCATION_REQUEST_ALREADY_CONSUMED"
+                )
+
+            return {
+                "protocol":
+                    "PHX_HISTORICAL_REVOCATION_CHECKPOINT_REQUEST_V1",
+                "archive_id": self._archive_id,
+                "custodian_id": self._custodian_id,
+                "custodian_key_id": self._custodian_key_id,
+                "custodian_key_fingerprint":
+                    self._custodian_key_fingerprint,
+                "request_nonce": self._nonce,
+                "requested_at_utc":
+                    self._requested_at.isoformat(),
+                "max_response_age_seconds":
+                    self._max_response_age_seconds,
+            }
+
+    def consume(
+        self,
+        evidence,
+        *,
+        signature,
+        custodian_registry,
+        revocation_store,
+    ):
+        from datetime import datetime, timezone
+
+        with self._lock:
+            if self._consumed:
+                raise ValueError(
+                    "REVOCATION_REQUEST_ALREADY_CONSUMED"
+                )
+
+            # Burn the challenge before any verification.
+            # Invalid responses require a fresh request.
+            self._consumed = True
+
+            return reconcile_historical_revocation_checkpoint(
+                evidence,
+                revocation_store=revocation_store,
+                custodian_registry=custodian_registry,
+                expected_custodian_id=self._custodian_id,
+                expected_custodian_key_id=self._custodian_key_id,
+                expected_custodian_fingerprint=(
+                    self._custodian_key_fingerprint
+                ),
+                expected_archive_id=self._archive_id,
+                expected_request_nonce=self._nonce,
+                expected_requested_at_utc=self._requested_at,
+                signature=signature,
+                assessed_at_utc=datetime.now(timezone.utc),
+                max_response_age_seconds=(
+                    self._max_response_age_seconds
+                ),
+            )
+
+    def __copy__(self):
+        raise TypeError(
+            "REVOCATION_REQUEST_COPY_FORBIDDEN"
+        )
+
+    def __deepcopy__(self, memo):
+        raise TypeError(
+            "REVOCATION_REQUEST_COPY_FORBIDDEN"
+        )
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError(
+            "REVOCATION_REQUEST_SERIALIZATION_FORBIDDEN"
+        )
