@@ -2236,6 +2236,11 @@ _N5_ACQUISITION_CASES = {
     "b45c24_external_after_issuance",
     "b45c24_external_tampered_document",
     "b45c24_external_invalid_signature",
+    "b45c27_crypto_valid",
+    "b45c27_crypto_signed_value_mismatch",
+    "b45c27_crypto_tampered_content",
+    "b45c27_crypto_invalid_signature",
+    "b45c27_crypto_archive_valid",
     "acquisition_wrong_authority",
     "acquisition_after_issuance",
     "acquisition_tampered_document",
@@ -2382,6 +2387,49 @@ def test_b45c18c_integrated_historical_evidence_v3(
         assert digest(encoded) == expected
 
     document = b"SYNTHETIC HISTORICAL CONTRACT SIZE 100000"
+    semantic_crypto_case = case.startswith(
+        "b45c27_crypto_"
+    )
+
+    if semantic_crypto_case:
+
+        import json as semantic_json
+
+        semantic_document = {
+            "protocol": (
+                "PHX_HISTORICAL_ECONOMIC_CONTENT_V1"
+            ),
+            "source_id": "SYNTHETIC_TEST",
+            "source_reference": (
+                "synthetic-integrated-document"
+            ),
+            "canonical_symbol": "EURUSD",
+            "broker_symbol": "EURUSD.ecn",
+            "evidence_scope": "HISTORICAL",
+            "evidence_type": "contract_size",
+            "value": (
+                "99999"
+                if case == (
+                    "b45c27_crypto_signed_value_mismatch"
+                )
+                else "100000"
+            ),
+            "unit": "base_currency_units_per_lot",
+            "currency": "EUR",
+            "valid_from_utc": START.isoformat(),
+            "valid_until_utc": END.isoformat(),
+            "timeframe": None,
+            "from_currency": None,
+            "to_currency": None,
+        }
+
+        document = semantic_json.dumps(
+            semantic_document,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
 
     signed_at = ACQUIRED - timedelta(days=1)
     assessed_at = REVIEWED + timedelta(days=1)
@@ -2934,6 +2982,7 @@ def test_b45c18c_integrated_historical_evidence_v3(
             if case in (
                 "invalid_economic_signature",
                 "b45c24_external_invalid_signature",
+                "b45c27_crypto_invalid_signature",
             ):
                 economic_signature = other_private.sign(
                     economic_payload
@@ -2993,6 +3042,23 @@ def test_b45c18c_integrated_historical_evidence_v3(
                 )
 
             def assess(**options):
+                if semantic_crypto_case:
+
+                    from Core.economic_evidence_verifier import (
+                        assess_semantically_bound_historical_economic_evidence_v3,
+                    )
+
+                    return (
+                        assess_semantically_bound_historical_economic_evidence_v3(
+                            record,
+                            authority_registry=authority_registry,
+                            authority_attestation=attestation,
+                            authority_acquisition=acquisition,
+                            authority_key_document=authority_document,
+                            assessed_at_utc=assessed_at,
+                            **verification_arguments(**options),
+                        )
+                    )
 
                 if case.startswith("b45c24_external_"):
 
@@ -3161,7 +3227,219 @@ def test_b45c18c_integrated_historical_evidence_v3(
                     "HISTORICAL_SIGNATURE_VERIFICATION_FAILED",
             }
 
-            if case.startswith("n5_"):
+            if semantic_crypto_case:
+
+                if case == (
+                    "b45c27_crypto_signed_value_mismatch"
+                ):
+
+                    # The economic signature is valid,
+                    # but the document value is inconsistent.
+
+                    source_private.public_key().verify(
+                        economic_signature,
+                        economic_payload,
+                    )
+
+                    with pytest.raises(
+                        ValueError,
+                        match="HISTORICAL_SEMANTIC_VALUE_MISMATCH",
+                    ):
+                        assess()
+
+                elif case == (
+                    "b45c27_crypto_tampered_content"
+                ):
+
+                    source_private.public_key().verify(
+                        economic_signature,
+                        economic_payload,
+                    )
+
+                    with pytest.raises(
+                        ValueError,
+                        match="HISTORICAL_SEMANTIC_CONTENT_HASH_MISMATCH",
+                    ):
+                        assess(
+                            original_content=document + b" "
+                        )
+
+                elif case == (
+                    "b45c27_crypto_invalid_signature"
+                ):
+
+                    with pytest.raises(
+                        ValueError,
+                        match="HISTORICAL_SIGNATURE_VERIFICATION_FAILED",
+                    ):
+                        assess()
+
+                elif case == (
+                    "b45c27_crypto_archive_valid"
+                ):
+
+                    from Core.historical_evidence_acquisition import (
+                        acquire_historical_content,
+                    )
+
+                    from Database.historical_content_archive import (
+                        HistoricalContentArchive,
+                    )
+
+                    archive = HistoricalContentArchive.initialize(
+                        tmp_path / "semantic-crypto-archive"
+                    )
+
+                    archive.store(
+                        document,
+                        expected_content_sha256=(
+                            record.original_content_sha256
+                        ),
+                    )
+
+                    acquired = acquire_historical_content(
+                        acquisition_id="semantic-crypto-acquisition",
+                        declared_source_id=record.source,
+                        source_reference=record.source_reference,
+                        original_content=document,
+                        acquired_at_utc=ACQUIRED,
+                        assessed_at_utc=assessed_at,
+                        expected_content_sha256=(
+                            record.original_content_sha256
+                        ),
+                    )
+
+                    integrated = assess(
+                        require_content_acquisition=True,
+                        require_local_content_archive=True,
+                        content_acquisition=acquired,
+                        local_content_archive=archive,
+                    )
+
+                    assert integrated["status"] == (
+                        "PRELIMINARY_SEMANTICALLY_RECONCILED_EVIDENCE"
+                    )
+
+                    assert integrated[
+                        "semantic_binding_verified"
+                    ] is True
+
+                    assert integrated[
+                        "integrated_v3_reconciled"
+                    ] is True
+
+                    v3 = integrated["v3_assessment"]
+
+                    assert v3[
+                        "declared_content_acquisition_reconciled"
+                    ] is True
+
+                    assert v3[
+                        "local_original_content_reconciled"
+                    ] is True
+
+                    assert v3[
+                        "trusted_acquisition_time_verified"
+                    ] is False
+
+                    assert archive.retrieve(
+                        record.original_content_sha256
+                    ) == document
+
+                    for field in (
+                        "independent_source_verified",
+                        "independent_acquisition_verified",
+                        "independent_authority_verified",
+                        "independent_custody_verified",
+                        "trusted_signing_time_verified",
+                        "source_authenticated",
+                        "model_eligible",
+                        "execution_authorized",
+                        "promotion_authorized",
+                        "release_authorized",
+                    ):
+                        assert integrated[field] is False
+
+                    assessment_digest(v3)
+                    assessment_digest(integrated)
+
+                else:
+
+                    result = assess()
+
+                    assert result["protocol"] == (
+                        "PHX_HISTORICAL_SEMANTIC_INTEGRATED_EVIDENCE_V1"
+                    )
+
+                    assert result["status"] == (
+                        "PRELIMINARY_SEMANTICALLY_RECONCILED_EVIDENCE"
+                    )
+
+                    assert result[
+                        "semantic_binding_verified"
+                    ] is True
+
+                    assert result[
+                        "integrated_v3_reconciled"
+                    ] is True
+
+                    semantic = result[
+                        "semantic_assessment"
+                    ]
+
+                    v3 = result["v3_assessment"]
+
+                    assert semantic[
+                        "economic_value_reconciled"
+                    ] is True
+
+                    assert semantic["extracted_value"] == (
+                        "100000"
+                    )
+
+                    assert v3["status"] == (
+                        "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+                    )
+
+                    for field in (
+                        "declared_authority_provenance_reconciled",
+                        "declared_authority_revocation_reconciled",
+                        "declared_timestamp_chain_reconciled",
+                        "declared_custody_reconciled",
+                        "declared_cross_component_chronology_valid",
+                        "declared_role_keys_separate",
+                        "declared_original_materials_reconciled",
+                    ):
+                        assert v3[field] is True
+
+                    assert result["record_sha256"] == (
+                        record.record_sha256
+                    )
+
+                    assert result[
+                        "original_content_sha256"
+                    ] == digest(document)
+
+                    for field in (
+                        "independent_source_verified",
+                        "independent_acquisition_verified",
+                        "independent_authority_verified",
+                        "independent_custody_verified",
+                        "trusted_signing_time_verified",
+                        "source_authenticated",
+                        "model_eligible",
+                        "execution_authorized",
+                        "promotion_authorized",
+                        "release_authorized",
+                    ):
+                        assert result[field] is False
+
+                    assessment_digest(semantic)
+                    assessment_digest(v3)
+                    assessment_digest(result)
+
+                    assert result == assess()
+            elif case.startswith("n5_"):
                 name = case.removeprefix("n5_")
                 if name == "future_period":
                     record = replace(record, valid_until_utc=ACQUIRED + timedelta(microseconds=1))
@@ -3871,3 +4149,2018 @@ def _check_v3_content_acquisition(name, tmp_path, assess, record, document, asse
         k: v for k, v in baseline.items() if k != "assessment_sha256"
     }
     assert result["assessment_sha256"] != baseline["assessment_sha256"]
+
+
+# ============================================================
+# V10.5 B45C27B2A - Semantic Extraction Functional Tests
+# ============================================================
+
+import pytest as _semantic_pytest
+
+from Core.economic_evidence_verifier import (
+    ExtractedHistoricalEconomicContent,
+    extract_historical_economic_content,
+)
+
+
+def b45c27_semantic_document(**changes):
+    document = {
+        "protocol": "PHX_HISTORICAL_ECONOMIC_CONTENT_V1",
+        "source_id": "SYNTHETIC_TEST",
+        "source_reference": "synthetic-commission-document",
+        "canonical_symbol": "EURUSD",
+        "broker_symbol": "EURUSD",
+        "evidence_scope": "HISTORICAL",
+        "evidence_type": "commission",
+        "value": "3.5000",
+        "unit": "money_per_lot_per_side",
+        "currency": "USD",
+        "valid_from_utc": "2024-01-01T00:00:00Z",
+        "valid_until_utc": "2024-12-31T23:59:59Z",
+        "timeframe": None,
+        "from_currency": None,
+        "to_currency": None,
+    }
+
+    document.update(changes)
+
+    return document
+
+
+def b45c27_semantic_bytes(document=None, **changes):
+    import json
+
+    if document is None:
+        document = b45c27_semantic_document(**changes)
+
+    return json.dumps(
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def test_b45c27_extraction_valid_document():
+    import hashlib
+    from datetime import timezone
+
+    content = b45c27_semantic_bytes()
+
+    result = extract_historical_economic_content(
+        content
+    )
+
+    assert type(result) is (
+        ExtractedHistoricalEconomicContent
+    )
+
+    assert result.value == "3.5000"
+    assert result.currency == "USD"
+    assert result.evidence_type == "commission"
+    assert result.canonical_symbol == "EURUSD"
+    assert result.broker_symbol == "EURUSD"
+    assert result.source_id == "SYNTHETIC_TEST"
+
+    assert result.valid_from_utc.tzinfo is timezone.utc
+    assert result.valid_until_utc.tzinfo is timezone.utc
+
+    assert result.original_content_sha256 == (
+        hashlib.sha256(content).hexdigest()
+    )
+
+
+@_semantic_pytest.mark.parametrize(
+    "value",
+    [
+        "0",
+        "1",
+        "3.5000",
+        "0.000000000000000000000001",
+        "0.123456789012345678901234567890123456789",
+    ],
+)
+def test_b45c27_extraction_decimal_precision(value):
+    result = extract_historical_economic_content(
+        b45c27_semantic_bytes(value=value)
+    )
+
+    assert result.value == value
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    [
+        "source_authenticated",
+        "independent_source_verified",
+        "semantic_binding_verified",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ],
+)
+def test_b45c27_extraction_no_authorization(field):
+    result = extract_historical_economic_content(
+        b45c27_semantic_bytes()
+    )
+
+    assert getattr(result, field) is False
+
+
+@_semantic_pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "",
+        b"",
+        bytearray(b"{}"),
+        _semantic_pytest.param(b"x" * 65537, id="oversized_content"),
+        b"\xff",
+        b"{",
+        b"[]",
+        b"null",
+        b"{}",
+    ],
+)
+def test_b45c27_extraction_invalid_content(content):
+    with _semantic_pytest.raises(ValueError):
+        extract_historical_economic_content(content)
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    tuple(b45c27_semantic_document()),
+)
+def test_b45c27_extraction_missing_field(field):
+    document = b45c27_semantic_document()
+
+    del document[field]
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_FIELDS_INVALID",
+    ):
+        extract_historical_economic_content(
+            b45c27_semantic_bytes(document)
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "value",
+    [
+        1,
+        1.5,
+        True,
+        None,
+        [],
+        {},
+        "",
+        "NaN",
+        "Infinity",
+        "1e-5",
+        "1,25",
+        "+1",
+        "01",
+        " 1",
+        "-0.01",
+        "1" * 201,
+    ],
+)
+def test_b45c27_extraction_invalid_decimal(value):
+    with _semantic_pytest.raises(ValueError):
+        extract_historical_economic_content(
+            b45c27_semantic_bytes(value=value)
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "duplicate",
+    [
+        b',"value":"999"}',
+        b',"currency":"EUR"}',
+        b',"source_id":"OTHER"}',
+        b',"value":"3.5000"}',
+    ],
+)
+def test_b45c27_extraction_duplicate_field(duplicate):
+    content = b45c27_semantic_bytes()
+
+    content = content[:-1] + duplicate
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_DUPLICATE_FIELD",
+    ):
+        extract_historical_economic_content(content)
+
+
+def test_b45c27_extraction_original_bytes_hash():
+    import hashlib
+
+    first = b45c27_semantic_bytes()
+    second = first + b"\n"
+
+    a = extract_historical_economic_content(first)
+    b = extract_historical_economic_content(second)
+
+    assert a.value == b.value
+
+    assert a.original_content_sha256 != (
+        b.original_content_sha256
+    )
+
+    assert b.original_content_sha256 == (
+        hashlib.sha256(second).hexdigest()
+    )
+
+
+def test_b45c27_extraction_immutable():
+    from dataclasses import FrozenInstanceError
+
+    result = extract_historical_economic_content(
+        b45c27_semantic_bytes()
+    )
+
+    with _semantic_pytest.raises(FrozenInstanceError):
+        result.value = "999"
+
+
+def test_b45c27_extraction_size_boundary():
+    content = b45c27_semantic_bytes()
+
+    content += b" " * (65536 - len(content))
+
+    result = extract_historical_economic_content(
+        content
+    )
+
+    assert result.value == "3.5000"
+
+    with _semantic_pytest.raises(ValueError):
+        extract_historical_economic_content(
+            content + b" "
+        )
+
+
+# ============================================================
+# V10.5 B45C27B2B - Economic Extraction Coverage
+# ============================================================
+
+@_semantic_pytest.mark.parametrize(
+    "kind,unit,value,currency",
+    [
+        ("contract_size",
+         "base_currency_units_per_lot", "100000", "EUR"),
+
+        ("contract_size",
+         "contract_units_per_lot", "100000", None),
+
+        ("contract_size",
+         "underlying_units_per_lot", "100", None),
+
+        ("price_value_per_quantity",
+         "profit_currency_per_price_unit_per_quantity",
+         "100000", "USD"),
+
+        ("tick_size", "price_unit", "0.00001", None),
+
+        ("tick_value",
+         "currency_per_tick_per_quantity", "1.25", "USD"),
+
+        ("profit_currency", "ISO4217", "USD", None),
+
+        ("account_currency", "ISO4217", "EUR", None),
+
+        ("quantity_unit", "enum", "lot", None),
+
+        ("spread", "price_unit", "0.00015", None),
+
+        ("spread", "broker_point", "15", None),
+
+        ("spread", "price_unit", "0", None),
+
+        ("commission",
+         "money_per_lot_per_side", "3.50", "USD"),
+
+        ("commission", "money_posting", "0", "USD"),
+
+        ("slippage", "price_unit", "0.00002", None),
+
+        ("slippage", "price_unit", "0", None),
+
+        ("financing",
+         "money_per_lot_per_rollover", "1.25", "USD"),
+
+        ("financing", "money_posting", "-2.75", "USD"),
+
+        ("financing", "money_posting", "0", "USD"),
+
+        ("historical_price", "price_unit", "1.12345", None),
+
+        ("chart_price_basis", "enum", "BID", None),
+
+        ("chart_price_basis", "enum", "MID", None),
+
+        ("chart_price_basis", "enum", "LAST", None),
+    ],
+)
+def test_b45c27_economic_supported_values(
+    kind, unit, value, currency
+):
+    result = extract_historical_economic_content(
+        b45c27_semantic_bytes(
+            evidence_type=kind,
+            unit=unit,
+            value=value,
+            currency=currency,
+        )
+    )
+
+    assert result.evidence_type == kind
+    assert result.unit == unit
+    assert result.value == value
+    assert result.currency == currency
+    assert result.model_eligible is False
+    assert result.source_authenticated is False
+
+
+def b45c27_fx_document(**changes):
+
+    document = b45c27_semantic_document(
+        evidence_type="currency_conversion",
+        unit="target_currency_per_source_currency",
+        value="1.087654321",
+        currency="USD",
+        from_currency="EUR",
+        to_currency="USD",
+    )
+
+    document.update(changes)
+
+    return document
+
+
+def test_b45c27_economic_conversion_direction():
+
+    result = extract_historical_economic_content(
+        b45c27_semantic_bytes(
+            b45c27_fx_document()
+        )
+    )
+
+    assert result.from_currency == "EUR"
+    assert result.to_currency == "USD"
+    assert result.currency == "USD"
+    assert result.value == "1.087654321"
+
+
+@_semantic_pytest.mark.parametrize(
+    "changes",
+    [
+        {"from_currency": None},
+        {"to_currency": None},
+        {"from_currency": "USD"},
+        {"currency": "EUR"},
+        {"value": "0"},
+        {"value": "-1"},
+        {"from_currency": "eur"},
+        {"to_currency": "usd"},
+    ],
+)
+def test_b45c27_economic_invalid_conversion(changes):
+
+    document = b45c27_fx_document(**changes)
+
+    with _semantic_pytest.raises(ValueError):
+
+        extract_historical_economic_content(
+            b45c27_semantic_bytes(document)
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "kind,unit,value,currency",
+    [
+        ("contract_size",
+         "contract_units_per_lot", "0", None),
+
+        ("contract_size",
+         "contract_units_per_lot", "-1", None),
+
+        ("price_value_per_quantity",
+         "profit_currency_per_price_unit_per_quantity",
+         "0", "USD"),
+
+        ("tick_size", "price_unit", "0", None),
+
+        ("tick_value",
+         "currency_per_tick_per_quantity", "-1", "USD"),
+
+        ("historical_price", "price_unit", "0", None),
+
+        ("spread", "price_unit", "-1", None),
+
+        ("slippage", "price_unit", "-1", None),
+
+        ("spread", "price_unit", "1", "USD"),
+
+        ("commission", "money_posting", "1", None),
+
+        ("commission", "price_unit", "1", None),
+
+        ("profit_currency", "ISO4217", "usd", None),
+
+        ("account_currency", "ISO4217", "EURO", None),
+
+        ("chart_price_basis", "enum", "ASK", None),
+
+        ("quantity_unit", "enum", "invalid unit", None),
+    ],
+)
+def test_b45c27_economic_invalid_values(
+    kind, unit, value, currency
+):
+
+    with _semantic_pytest.raises(ValueError):
+
+        extract_historical_economic_content(
+            b45c27_semantic_bytes(
+                evidence_type=kind,
+                unit=unit,
+                value=value,
+                currency=currency,
+            )
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "changes",
+    [
+        {"protocol": "UNKNOWN"},
+        {"evidence_scope": "CURRENT_SNAPSHOT"},
+        {"source_id": "invalid source"},
+        {"source_id": "password"},
+        {"source_id": ""},
+        {"source_reference": ""},
+        {"source_reference": " password "},
+        {"source_reference": "reference\ninvalid"},
+        {"source_reference": "reference\u00e9"},
+        {"source_reference": "x" * 2049},
+        {"canonical_symbol": "eurusd"},
+        {"canonical_symbol": "X"},
+        {"broker_symbol": "EUR USD"},
+        {"evidence_type": "unknown"},
+        {"unit": "price_unit"},
+        {"currency": "usd"},
+        {"currency": "US"},
+        {"from_currency": "EUR"},
+        {"to_currency": "USD"},
+        {"timeframe": "invalid timeframe"},
+        {"timeframe": ""},
+        {"timeframe": []},
+        {"valid_from_utc": "2024-01-01"},
+        {"valid_from_utc": "2024-01-01T00:00:00"},
+        {"valid_from_utc": "2024-01-01T01:00:00+01:00"},
+        {"valid_from_utc": "2024-02-30T00:00:00Z"},
+        {"valid_from_utc": "2025-01-01T00:00:00Z"},
+        {"valid_until_utc": "2024-01-01T00:00:00Z"},
+        {"valid_until_utc": None},
+    ],
+    ids=[f"invalid_field_{i}" for i in range(29)],
+)
+def test_b45c27_economic_invalid_fields(changes):
+
+    with _semantic_pytest.raises(ValueError):
+
+        extract_historical_economic_content(
+            b45c27_semantic_bytes(**changes)
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "timeframe",
+    ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],
+)
+def test_b45c27_economic_spread_timeframes(timeframe):
+
+    result = extract_historical_economic_content(
+        b45c27_semantic_bytes(
+            evidence_type="spread",
+            unit="price_unit",
+            currency=None,
+            value="0.00015",
+            timeframe=timeframe,
+        )
+    )
+
+    assert result.timeframe == timeframe
+
+
+def test_b45c27_economic_utc_equivalence():
+
+    first = extract_historical_economic_content(
+        b45c27_semantic_bytes()
+    )
+
+    second = extract_historical_economic_content(
+        b45c27_semantic_bytes(
+            valid_from_utc="2024-01-01T00:00:00+00:00",
+            valid_until_utc="2024-12-31T23:59:59+00:00",
+        )
+    )
+
+    assert first.valid_from_utc == second.valid_from_utc
+    assert first.valid_until_utc == second.valid_until_utc
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    [
+        "source_authenticated",
+        "model_eligible",
+        "release_authorized",
+        "unexpected_field",
+    ],
+)
+def test_b45c27_economic_extra_fields(field):
+
+    with _semantic_pytest.raises(ValueError):
+
+        extract_historical_economic_content(
+            b45c27_semantic_bytes(
+                **{field: True}
+            )
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "raw_value",
+    [b"NaN", b"Infinity", b"-Infinity"],
+)
+def test_b45c27_economic_json_constants(raw_value):
+
+    content = b45c27_semantic_bytes().replace(
+        b'"3.5000"',
+        raw_value,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_JSON_NUMBER_FORBIDDEN",
+    ):
+
+        extract_historical_economic_content(content)
+
+
+# ============================================================
+# V10.5 B45C27C2 - Semantic Binding Functional Validation
+# ============================================================
+
+from Core.economic_evidence_verifier import (
+    assess_historical_semantic_binding,
+)
+
+
+def b45c27_binding_record(
+    tmp_path,
+    document=None,
+    **record_changes
+):
+    import hashlib
+    from datetime import datetime, timezone
+
+    if document is None:
+        document = b45c27_semantic_document()
+
+    content = b45c27_semantic_bytes(document)
+
+    fields = {
+        key: document[key]
+        for key in (
+            "canonical_symbol",
+            "broker_symbol",
+            "evidence_scope",
+            "evidence_type",
+            "value",
+            "unit",
+            "currency",
+            "source_reference",
+            "valid_from_utc",
+            "valid_until_utc",
+            "timeframe",
+            "from_currency",
+            "to_currency",
+        )
+    }
+
+    fields.update({
+        "source": document["source_id"],
+        "acquired_at_utc": datetime(
+            2025, 1, 2, tzinfo=timezone.utc
+        ),
+        "original_content_sha256": (
+            hashlib.sha256(content).hexdigest()
+        ),
+        "verification_status": "UNVERIFIED",
+    })
+
+    fields.update(record_changes)
+
+    with EconomicEvidenceStore(
+        tmp_path / "semantic-evidence.sqlite3"
+    ) as store:
+
+        record = store.append(**fields)
+
+        recovered = store.get_record(
+            record.evidence_id
+        )
+
+        assert recovered == record
+
+    return record, content
+
+
+def b45c27_binding_assess(
+    record,
+    content,
+    assessed_at=None
+):
+    from datetime import datetime, timezone
+
+    if assessed_at is None:
+        assessed_at = datetime(
+            2025, 1, 3, tzinfo=timezone.utc
+        )
+
+    return assess_historical_semantic_binding(
+        record,
+        original_content=content,
+        assessed_at_utc=assessed_at,
+    )
+
+
+def test_b45c27_binding_valid_record(tmp_path):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result["status"] == (
+        "PRELIMINARY_SEMANTIC_CONTENT_RECONCILED"
+    )
+
+    assert result["protocol"] == (
+        "PHX_HISTORICAL_ECONOMIC_SEMANTIC_BINDING_V1"
+    )
+
+    assert result["evidence_id"] == (
+        record.evidence_id
+    )
+
+    assert result["record_sha256"] == (
+        record.record_sha256
+    )
+
+    assert result["original_content_sha256"] == (
+        record.original_content_sha256
+    )
+
+    assert result["semantic_binding_verified"] is True
+
+    assert result["extracted_value"] == "3.5000"
+    assert result["record_value"] == "3.5000"
+
+    assert record.verification_status == "UNVERIFIED"
+
+    assert record.to_model_evidence().verified is False
+
+
+def test_b45c27_binding_assessment_digest(tmp_path):
+
+    import hashlib
+    import json
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    payload = dict(result)
+
+    digest = payload.pop("assessment_sha256")
+
+    encoded = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    assert digest == hashlib.sha256(
+        encoded
+    ).hexdigest()
+
+    assert result == b45c27_binding_assess(
+        record, content
+    )
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    [
+        "record_integrity_checked",
+        "original_content_hash_verified",
+        "semantic_fields_reconciled",
+        "economic_value_reconciled",
+        "validity_period_reconciled",
+        "store_constraints_reconciled",
+        "semantic_binding_verified",
+    ],
+)
+def test_b45c27_binding_positive_flags(
+    tmp_path, field
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result[field] is True
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    [
+        "independent_source_verified",
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_custody_verified",
+        "trusted_signing_time_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    ],
+)
+def test_b45c27_binding_no_authorization(
+    tmp_path, field
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result[field] is False
+
+
+@_semantic_pytest.mark.parametrize(
+    "value",
+    ["3.5", "3.50", "3.5000000000"],
+)
+def test_b45c27_binding_exact_decimal_equivalence(
+    tmp_path, value
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        value=value,
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result["extracted_value"] == "3.5000"
+    assert result["record_value"] == value
+
+    assert result["value_comparison_method"] == (
+        "EXACT_DECIMAL"
+    )
+
+
+@_semantic_pytest.mark.parametrize(
+    "value",
+    [
+        "0",
+        "3.49",
+        "3.51",
+        "3.500000000000000000000000000001",
+        "3.499999999999999999999999999999",
+        "350",
+    ],
+)
+def test_b45c27_binding_wrong_economic_value(
+    tmp_path, value
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        value=value,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_VALUE_MISMATCH",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+@_semantic_pytest.mark.parametrize(
+    "field,value",
+    [
+        ("source", "OTHER_SOURCE"),
+        ("source_reference", "other-document"),
+        ("canonical_symbol", "GBPUSD"),
+        ("broker_symbol", "EURUSD.ecn"),
+        ("currency", "EUR"),
+        ("unit", "money_posting"),
+        ("evidence_type", "financing"),
+    ],
+)
+def test_b45c27_binding_field_mismatch(
+    tmp_path, field, value
+):
+
+    changes = {field: value}
+
+    if field == "evidence_type" and value == "financing":
+        changes["unit"] = "money_per_lot_per_rollover"
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        **changes,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match=(
+            "HISTORICAL_SEMANTIC_FIELD_MISMATCH:"
+            + field
+        ),
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+@_semantic_pytest.mark.parametrize(
+    "changes",
+    [
+        {"valid_from_utc": "2024-01-02T00:00:00Z"},
+        {"valid_until_utc": "2024-12-30T23:59:59Z"},
+        {"valid_from_utc": "2023-01-01T00:00:00Z"},
+        {"valid_until_utc": "2025-01-01T00:00:00Z"},
+    ],
+)
+def test_b45c27_binding_period_mismatch(
+    tmp_path, changes
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        **changes,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_PERIOD_MISMATCH",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_changed_original_bytes(
+    tmp_path
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_CONTENT_HASH_MISMATCH",
+    ):
+
+        b45c27_binding_assess(
+            record,
+            content + b"\n",
+        )
+
+
+def test_b45c27_binding_missing_content_hash(
+    tmp_path
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        original_content_sha256=None,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_CONTENT_HASH_MISMATCH",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_wrong_content_hash(
+    tmp_path
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        original_content_sha256="a" * 64,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_CONTENT_HASH_MISMATCH",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_tampered_record(tmp_path):
+
+    from dataclasses import replace
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    altered = replace(
+        record,
+        value="999",
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_RECORD_INVALID",
+    ):
+
+        b45c27_binding_assess(altered, content)
+
+
+def test_b45c27_binding_future_acquisition(
+    tmp_path
+):
+
+    from datetime import datetime, timezone
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        acquired_at_utc=datetime(
+            2025, 1, 4, tzinfo=timezone.utc
+        ),
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_ACQUISITION_IN_FUTURE",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_acquisition_boundary(
+    tmp_path
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    result = b45c27_binding_assess(
+        record,
+        content,
+        record.acquired_at_utc,
+    )
+
+    assert result["semantic_binding_verified"] is True
+
+
+def test_b45c27_binding_future_verification(
+    tmp_path
+):
+
+    from datetime import datetime, timezone
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        verification_status="HISTORICAL_VERIFIED",
+        verified_at_utc=datetime(
+            2025, 1, 4, tzinfo=timezone.utc
+        ),
+        verified_by="synthetic-reviewer",
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_VERIFICATION_TIME_INVALID",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_verified_not_authenticated(
+    tmp_path
+):
+
+    from datetime import datetime, timezone
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        verification_status="HISTORICAL_VERIFIED",
+        verified_at_utc=datetime(
+            2025, 1, 3, tzinfo=timezone.utc
+        ),
+        verified_by="synthetic-reviewer",
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result["semantic_binding_verified"] is True
+    assert result["source_authenticated"] is False
+    assert result["model_eligible"] is False
+    assert result["release_authorized"] is False
+
+
+def test_b45c27_binding_invalid_assessment_time(
+    tmp_path
+):
+
+    from datetime import datetime
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_ASSESSMENT_TIME_INVALID",
+    ):
+
+        b45c27_binding_assess(
+            record,
+            content,
+            datetime(2025, 1, 3),
+        )
+
+
+def test_b45c27_binding_wrong_record_type():
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_RECORD_INVALID",
+    ):
+
+        b45c27_binding_assess(
+            {},
+            b45c27_semantic_bytes(),
+        )
+
+
+def test_b45c27_binding_conversion(tmp_path):
+
+    document = b45c27_fx_document()
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result["from_currency"] == "EUR"
+    assert result["to_currency"] == "USD"
+    assert result["currency"] == "USD"
+    assert result["semantic_binding_verified"] is True
+
+
+def test_b45c27_binding_conversion_reversed(
+    tmp_path
+):
+
+    document = b45c27_fx_document()
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+        from_currency="USD",
+        to_currency="EUR",
+        currency="EUR",
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_FIELD_MISMATCH",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_spread_timeframe(
+    tmp_path
+):
+
+    document = b45c27_semantic_document(
+        evidence_type="spread",
+        unit="price_unit",
+        currency=None,
+        value="0.00015",
+        timeframe="1h",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result["timeframe"] == "1h"
+
+
+def test_b45c27_binding_wrong_timeframe(
+    tmp_path
+):
+
+    document = b45c27_semantic_document(
+        evidence_type="spread",
+        unit="price_unit",
+        currency=None,
+        value="0.00015",
+        timeframe="1h",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+        timeframe="4h",
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_FIELD_MISMATCH:timeframe",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+@_semantic_pytest.mark.parametrize(
+    "kind,unit,value,other",
+    [
+        ("profit_currency", "ISO4217", "USD", "EUR"),
+        ("account_currency", "ISO4217", "EUR", "USD"),
+        ("chart_price_basis", "enum", "BID", "MID"),
+        ("quantity_unit", "enum", "lot", "contract"),
+    ],
+)
+def test_b45c27_binding_exact_codes(
+    tmp_path, kind, unit, value, other
+):
+
+    document = b45c27_semantic_document(
+        evidence_type=kind,
+        unit=unit,
+        currency=None,
+        value=value,
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+    )
+
+    result = b45c27_binding_assess(
+        record, content
+    )
+
+    assert result["value_comparison_method"] == (
+        "EXACT_CODE"
+    )
+
+    assert result["record_value"] == value
+
+    with EconomicEvidenceStore(
+        tmp_path / "different-code.sqlite3"
+    ) as store:
+
+        altered = store.append(
+            canonical_symbol=record.canonical_symbol,
+            broker_symbol=record.broker_symbol,
+            evidence_scope="HISTORICAL",
+            evidence_type=kind,
+            value=other,
+            unit=unit,
+            currency=None,
+            source=record.source,
+            source_reference=record.source_reference,
+            acquired_at_utc=record.acquired_at_utc,
+            valid_from_utc=record.valid_from_utc,
+            valid_until_utc=record.valid_until_utc,
+            original_content_sha256=(
+                record.original_content_sha256
+            ),
+        )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_VALUE_MISMATCH",
+    ):
+
+        b45c27_binding_assess(altered, content)
+
+
+def test_b45c27_binding_unsupported_store_timeframe(
+    tmp_path
+):
+
+    document = b45c27_semantic_document(
+        evidence_type="spread",
+        unit="price_unit",
+        currency=None,
+        value="0.00015",
+        timeframe="2h",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+        timeframe="1h",
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_STORE_TIMEFRAME_INVALID",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_timeframe_wrong_scope(
+    tmp_path
+):
+
+    document = b45c27_semantic_document(
+        timeframe="1h",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+        timeframe=None,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_TIMEFRAME_SCOPE_INVALID",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_unsupported_store_reference(
+    tmp_path
+):
+
+    document = b45c27_semantic_document(
+        source_reference="document with spaces",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+        source_reference="document-with-spaces",
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_STORE_LABEL_INVALID",
+    ):
+
+        b45c27_binding_assess(record, content)
+
+
+def test_b45c27_binding_store_remains_unchanged(
+    tmp_path
+):
+
+    import hashlib
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    path = tmp_path / "semantic-evidence.sqlite3"
+
+    before = hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest()
+
+    b45c27_binding_assess(record, content)
+
+    after = hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest()
+
+    assert before == after
+
+
+# ============================================================
+# V10.5 B45C27D2A
+# Semantic V3 Integration Contract Validation
+# ============================================================
+
+import Core.economic_evidence_verifier as _semantic_v3_module
+
+
+_B45C27_V3_NEGATIVE_FLAGS = (
+    "independent_acquisition_verified",
+    "independent_authority_verified",
+    "independent_scope_authority_verified",
+    "independent_key_pin_verified",
+    "independent_revocation_status_verified",
+    "revocation_rollback_protection_verified",
+    "trusted_signing_time_verified",
+    "independent_archive_retrieval_verified",
+    "independent_archive_immutability_verified",
+    "independent_custody_verified",
+    "independent_role_ownership_verified",
+    "source_authority_verified",
+    "source_authenticated",
+    "model_eligible",
+    "execution_authorized",
+    "promotion_authorized",
+    "release_authorized",
+)
+
+
+def b45c27_v3_contract_digest(payload):
+
+    import hashlib
+    import json
+
+    return hashlib.sha256(
+        json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+    ).hexdigest()
+
+
+def b45c27_v3_contract_seal(payload):
+
+    result = dict(payload)
+
+    result.pop("assessment_sha256", None)
+
+    result["assessment_sha256"] = (
+        b45c27_v3_contract_digest(result)
+    )
+
+    return result
+
+
+def b45c27_v3_contract_response(record):
+
+    result = {
+        "protocol": (
+            "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V3"
+        ),
+        "status": (
+            "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+        ),
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+    }
+
+    for field in _B45C27_V3_NEGATIVE_FLAGS:
+        result[field] = False
+
+    return b45c27_v3_contract_seal(result)
+
+
+def b45c27_v3_contract_install(
+    monkeypatch,
+    response,
+):
+
+    calls = []
+
+    def fake_v3(record, **kwargs):
+
+        calls.append((record, kwargs))
+
+        return response
+
+    monkeypatch.setattr(
+        _semantic_v3_module,
+        "assess_integrated_historical_economic_evidence_v3",
+        fake_v3,
+    )
+
+    return calls
+
+
+def b45c27_v3_contract_assess(
+    record,
+    content,
+    **kwargs,
+):
+
+    from datetime import datetime, timezone
+
+    return (
+        _semantic_v3_module
+        .assess_semantically_bound_historical_economic_evidence_v3(
+            record,
+            original_content=content,
+            assessed_at_utc=datetime(
+                2025, 1, 3,
+                tzinfo=timezone.utc,
+            ),
+            **kwargs,
+        )
+    )
+
+
+def test_b45c27_v3_contract_valid(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    response = b45c27_v3_contract_response(
+        record
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        response,
+    )
+
+    result = b45c27_v3_contract_assess(
+        record,
+        content,
+    )
+
+    assert len(calls) == 1
+
+    assert calls[0][0] is record
+
+    assert calls[0][1]["original_content"] == content
+
+    assert result["protocol"] == (
+        "PHX_HISTORICAL_SEMANTIC_INTEGRATED_EVIDENCE_V1"
+    )
+
+    assert result["status"] == (
+        "PRELIMINARY_SEMANTICALLY_RECONCILED_EVIDENCE"
+    )
+
+    assert result["semantic_binding_verified"] is True
+
+    assert result["integrated_v3_reconciled"] is True
+
+    assert result[
+        "historical_period_before_acquisition"
+    ] is True
+
+    assert result["v3_assessment"] == response
+
+    assert result["record_sha256"] == (
+        record.record_sha256
+    )
+
+    assert result["original_content_sha256"] == (
+        record.original_content_sha256
+    )
+
+
+def test_b45c27_v3_contract_digest(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    response = b45c27_v3_contract_response(
+        record
+    )
+
+    b45c27_v3_contract_install(
+        monkeypatch,
+        response,
+    )
+
+    result = b45c27_v3_contract_assess(
+        record,
+        content,
+    )
+
+    payload = dict(result)
+
+    digest = payload.pop("assessment_sha256")
+
+    assert digest == (
+        b45c27_v3_contract_digest(payload)
+    )
+
+    assert result["semantic_assessment_sha256"] == (
+        result["semantic_assessment"]["assessment_sha256"]
+    )
+
+    assert result["v3_assessment_sha256"] == (
+        response["assessment_sha256"]
+    )
+
+
+def test_b45c27_v3_contract_forward_inputs(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    inputs = {
+        "expected_scope": object(),
+        "registry": object(),
+        "journal": object(),
+        "signature": b"synthetic-signature",
+        "authority_signature": b"synthetic-authority",
+        "revocation_signature": b"synthetic-revocation",
+        "require_content_acquisition": True,
+        "require_local_content_archive": True,
+        "require_revocation_checkpoint": True,
+    }
+
+    b45c27_v3_contract_assess(
+        record,
+        content,
+        **inputs,
+    )
+
+    assert len(calls) == 1
+
+    for key, value in inputs.items():
+
+        assert calls[0][1][key] is value
+
+
+@_semantic_pytest.mark.parametrize(
+    "changes",
+    [
+        {"value": "3.51"},
+        {"currency": "EUR"},
+        {"canonical_symbol": "GBPUSD"},
+        {"source": "OTHER_SOURCE"},
+        {"source_reference": "other-document"},
+        {"broker_symbol": "EURUSD.ecn"},
+        {"unit": "money_posting"},
+        {"valid_from_utc": "2024-01-02T00:00:00Z"},
+        {"valid_until_utc": "2024-12-30T23:59:59Z"},
+    ],
+    ids=[
+        "value",
+        "currency",
+        "symbol",
+        "source",
+        "reference",
+        "broker-symbol",
+        "unit",
+        "valid-from",
+        "valid-until",
+    ],
+)
+def test_b45c27_v3_contract_semantic_rejection(
+    tmp_path, monkeypatch, changes
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        **changes,
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_",
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+    assert calls == []
+
+
+def test_b45c27_v3_contract_changed_content(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_CONTENT_HASH_MISMATCH",
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content + b"\n",
+        )
+
+    assert calls == []
+
+
+def test_b45c27_v3_contract_malformed_content(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    with _semantic_pytest.raises(ValueError):
+
+        b45c27_v3_contract_assess(
+            record,
+            b"not-json",
+        )
+
+    assert calls == []
+
+
+def test_b45c27_v3_contract_future_period(
+    tmp_path, monkeypatch
+):
+
+    document = b45c27_semantic_document(
+        valid_until_utc="2025-01-02T00:00:01Z",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_PERIOD_AFTER_ACQUISITION",
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+    assert calls == []
+
+
+def test_b45c27_v3_contract_period_boundary(
+    tmp_path, monkeypatch
+):
+
+    document = b45c27_semantic_document(
+        valid_until_utc="2025-01-02T00:00:00Z",
+    )
+
+    record, content = b45c27_binding_record(
+        tmp_path,
+        document,
+    )
+
+    calls = b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    result = b45c27_v3_contract_assess(
+        record,
+        content,
+    )
+
+    assert len(calls) == 1
+
+    assert result[
+        "historical_period_before_acquisition"
+    ] is True
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    _B45C27_V3_NEGATIVE_FLAGS,
+)
+def test_b45c27_v3_contract_unsafe_v3_flag(
+    tmp_path, monkeypatch, field
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    response = b45c27_v3_contract_response(
+        record
+    )
+
+    response[field] = True
+
+    response = b45c27_v3_contract_seal(
+        response
+    )
+
+    b45c27_v3_contract_install(
+        monkeypatch,
+        response,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match=(
+            "HISTORICAL_SEMANTIC_V3_UNSAFE_STATE:"
+            + field
+        ),
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "field",
+    _B45C27_V3_NEGATIVE_FLAGS,
+)
+def test_b45c27_v3_contract_missing_v3_flag(
+    tmp_path, monkeypatch, field
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    response = b45c27_v3_contract_response(
+        record
+    )
+
+    response.pop(field)
+
+    response = b45c27_v3_contract_seal(
+        response
+    )
+
+    b45c27_v3_contract_install(
+        monkeypatch,
+        response,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match=(
+            "HISTORICAL_SEMANTIC_V3_UNSAFE_STATE:"
+            + field
+        ),
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "field,value,reason",
+    [
+        (
+            "protocol",
+            "INVALID_PROTOCOL",
+            "HISTORICAL_SEMANTIC_V3_ASSESSMENT_INVALID",
+        ),
+        (
+            "status",
+            "INVALID_STATUS",
+            "HISTORICAL_SEMANTIC_V3_ASSESSMENT_INVALID",
+        ),
+        (
+            "evidence_id",
+            "different-evidence",
+            "HISTORICAL_SEMANTIC_V3_RECORD_MISMATCH",
+        ),
+        (
+            "record_sha256",
+            "a" * 64,
+            "HISTORICAL_SEMANTIC_V3_RECORD_MISMATCH",
+        ),
+        (
+            "independent_checkpoint_current_verified",
+            True,
+            "HISTORICAL_SEMANTIC_V3_CHECKPOINT_UNSAFE",
+        ),
+    ],
+    ids=[
+        "protocol",
+        "status",
+        "evidence-id",
+        "record-hash",
+        "checkpoint",
+    ],
+)
+def test_b45c27_v3_contract_wrong_v3_response(
+    tmp_path, monkeypatch, field, value, reason
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    response = b45c27_v3_contract_response(
+        record
+    )
+
+    response[field] = value
+
+    response = b45c27_v3_contract_seal(
+        response
+    )
+
+    b45c27_v3_contract_install(
+        monkeypatch,
+        response,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match=reason,
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+
+@_semantic_pytest.mark.parametrize(
+    "digest",
+    [None, "", "a" * 64, "invalid", True],
+    ids=[
+        "none",
+        "empty",
+        "wrong-hash",
+        "invalid",
+        "boolean",
+    ],
+)
+def test_b45c27_v3_contract_invalid_v3_digest(
+    tmp_path, monkeypatch, digest
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    response = b45c27_v3_contract_response(
+        record
+    )
+
+    response["assessment_sha256"] = digest
+
+    b45c27_v3_contract_install(
+        monkeypatch,
+        response,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="HISTORICAL_SEMANTIC_V3_DIGEST_INVALID",
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+
+def test_b45c27_v3_contract_v3_failure_propagates(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    def rejected_v3(*args, **kwargs):
+
+        raise ValueError(
+            "SYNTHETIC_V3_REJECTION"
+        )
+
+    monkeypatch.setattr(
+        _semantic_v3_module,
+        "assess_integrated_historical_economic_evidence_v3",
+        rejected_v3,
+    )
+
+    with _semantic_pytest.raises(
+        ValueError,
+        match="SYNTHETIC_V3_REJECTION",
+    ):
+
+        b45c27_v3_contract_assess(
+            record,
+            content,
+        )
+
+
+def test_b45c27_v3_contract_no_authorization(
+    tmp_path, monkeypatch
+):
+
+    record, content = b45c27_binding_record(
+        tmp_path
+    )
+
+    b45c27_v3_contract_install(
+        monkeypatch,
+        b45c27_v3_contract_response(record),
+    )
+
+    result = b45c27_v3_contract_assess(
+        record,
+        content,
+    )
+
+    for field in _B45C27_V3_NEGATIVE_FLAGS:
+
+        assert result[field] is False
+
+    assert result[
+        "independent_source_verified"
+    ] is False
+
+    assert result[
+        "independent_checkpoint_current_verified"
+    ] is False
+
+    assert record.to_model_evidence().verified is False

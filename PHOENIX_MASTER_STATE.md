@@ -4760,3 +4760,90 @@ MT5 connection tests and DEMO safety gate tests not selected.
 No real external acquisition.
 No trading authorization.
 Scientific validation policy remains unchanged.
+
+
+## B45C27 CONSOLIDATION - 2026-12-04
+
+### V10.5 B45C27 - Historical Economic Semantic Evidence
+
+Status: integrated offline regression PASS.
+
+Official roadmap phase: 3 - Historical Market Research.
+Phase 3 remains incomplete.
+The original eleven roadmap phases remain unchanged.
+
+Implemented:
+
+- Strict extraction of PHX_HISTORICAL_ECONOMIC_CONTENT_V1.
+- Immutable extracted historical economic content representation.
+- Exact original document SHA256 reconciliation.
+- Strict JSON schema, duplicate-field rejection and decimal strings.
+- Economic type, unit, currency and conversion-direction checks.
+- Historical validity period and UTC chronology checks.
+- Semantic reconciliation against EconomicEvidenceRecord.
+- Exact decimal equality without numerical tolerance.
+- Exact code and economic metadata reconciliation.
+- Selected existing store label and timeframe constraints.
+- Canonical semantic assessment SHA256.
+- Semantic integration with the existing historical V3 verifier.
+- Historical validity end must not follow acquisition.
+- Real Ed25519 cryptographic integration tests.
+- Rejection of signed but economically inconsistent documents.
+- Rejection of altered content and invalid signatures.
+- Integration with existing content acquisition and local archive.
+- Existing economic evidence store and audit journal preserved.
+
+New production entry points:
+
+- extract_historical_economic_content
+- assess_historical_semantic_binding
+- assess_semantically_bound_historical_economic_evidence_v3
+
+Evidence:
+
+- Extraction: 152 tests.
+- Semantic binding: 61 tests.
+- V3 contract integration: 62 tests.
+- Real cryptographic integration: 5 tests.
+- Total new focused tests: 280.
+- Previous integrated baseline: 1378.
+- Integrated regression: 1658/1658 across 13 modules.
+- Exit code: 0.
+- Workspace files unchanged during regression: 588.
+- Full project regression: NOT PERFORMED.
+
+Limitations:
+
+- The semantic document protocol is an internal Phoenix format.
+- Real external provider-specific extraction remains outstanding.
+- Synthetic Ed25519 keys do not establish real source ownership.
+- Semantic consistency does not establish economic truth.
+- Store constraints reconciled covers selected constraints,
+  not certification of every store append contract.
+- Broker/server/account-profile scope is reconciled by V3,
+  not independently established by the semantic document.
+- Existing legacy V3 entry points remain available.
+- Mandatory semantic routing for downstream scientific consumers
+  remains to be implemented.
+- Independent source, authority, revocation, timestamps and custody
+  remain unverified.
+- Local archive and revision integrity do not establish independent
+  custody or independent rollback protection.
+- Scientific sample integration, temporal coverage, intratrade risk
+  and final scientific validation remain outstanding.
+
+Safety state:
+
+SOURCE AUTHENTICATED: FALSE
+MODEL ELIGIBLE: FALSE
+EXECUTION AUTHORIZED: FALSE
+PROMOTION AUTHORIZED: FALSE
+POLICY ACTIVATION: NOT PERFORMED
+RELEASE AUTHORIZED: FALSE
+
+Regression backup:
+
+C:\PhoenixAI_SafeBackups\V105_B45C27E_20261204_221716_816650
+
+Production SHA256: 3d5f67691c14f93dc53165816df0a01fc54765eab93457b6d8e6a4c401aa77a2
+Test SHA256: 000c486ca8f094cc8dc1f9356a2e2fab9fdadd6e82b00bed0847a07015d4cba0

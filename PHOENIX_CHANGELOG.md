@@ -1531,3 +1531,37 @@ MT5 connection tests and DEMO safety gate tests not selected.
 No real external acquisition.
 No trading authorization.
 Scientific validation policy remains unchanged.
+
+
+## B45C27 CONSOLIDATION - 2026-12-04
+
+### V10.5 B45C27 - Semantic economic evidence integration
+
+Modified:
+
+- Core/economic_evidence_verifier.py
+- Tests/test_economic_evidence_verifier.py
+
+Added strict historical economic content extraction,
+semantic binding to existing economic evidence records,
+canonical assessment digests and semantic V3 integration.
+
+Added 280 focused test cases, including real Ed25519
+integration and existing archive/acquisition integration.
+
+The original V3 interface remains available.
+No independent external source authentication is asserted.
+
+Development recovery:
+
+- Windows oversized pytest parameter identifier corrected.
+- Financing test fixture corrected to use a supported unit.
+- Cryptographic test insertion changed to exact line anchors.
+- Invalid archive helper case dependency removed.
+- Existing acquisition and archive APIs reused directly.
+- Final cryptographic integration: 5/5 PASS.
+
+Integrated regression: 1658/1658 across 13 modules.
+Previous baseline: 1378.
+No full project regression performed.
+No policy activation or release authorization.

@@ -2681,3 +2681,45 @@ MT5 connection tests and DEMO safety gate tests not selected.
 No real external acquisition.
 No trading authorization.
 Scientific validation policy remains unchanged.
+
+
+## B45C27 CONSOLIDATION - 2026-12-04
+
+### Phase 3 - Historical Market Research
+
+This checkpoint extends the existing Phase 3 work.
+It does not replace, renumber or create roadmap phases.
+
+Completed within the B45C27 scope:
+
+- Internal historical economic content extraction.
+- Document-to-record semantic reconciliation.
+- Exact economic value, unit and metadata checks.
+- Semantic assessment integrity.
+- Semantic integration with the existing historical V3 verifier.
+- Synthetic cryptographic and local archive integration.
+- Integrated regression: 1658/1658 across 13 modules.
+
+Phase 3 acceptance remains pending.
+
+Remaining requirements include:
+
+- Real external historical economic evidence acquisition.
+- Provider-specific semantic extraction and validation.
+- Independent source and authority authentication.
+- Independent revocation evidence and trusted timestamps.
+- Independent custody and rollback protection.
+- Downstream mandatory semantic evidence consumption.
+- Scientific statistical sample integration.
+- Temporal coverage and intratrade risk evidence.
+- Out-of-sample, walk-forward and stress validation completion.
+- Remaining advanced historical market research requirements.
+- Full project regression when appropriate.
+
+Existing multi-broker, prop-firm and Binance research
+requirements remain unchanged.
+
+The official roadmap retains all eleven phases.
+No transition to Phase 4 is authorized by this checkpoint.
+No model promotion, policy activation, execution or release
+authorization is granted.

@@ -2681,3 +2681,1037 @@ def assess_integrated_historical_economic_evidence_v3(
     result["assessment_sha256"] = digest(result)
 
     return result
+
+
+# ============================================================
+# V10.5 B45C27B1 - Historical Economic Semantic Extraction
+# ============================================================
+
+@dataclass(frozen=True, slots=True)
+class ExtractedHistoricalEconomicContent:
+    """Immutable extracted claims, not authenticated evidence."""
+
+    protocol: str
+    source_id: str
+    source_reference: str
+    canonical_symbol: str
+    broker_symbol: str
+    evidence_scope: str
+    evidence_type: str
+    value: str
+    unit: str
+    currency: str | None
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    timeframe: str | None
+    from_currency: str | None
+    to_currency: str | None
+    original_content_sha256: str
+
+    @property
+    def source_authenticated(self):
+        return False
+
+    @property
+    def independent_source_verified(self):
+        return False
+
+    @property
+    def semantic_binding_verified(self):
+        return False
+
+    @property
+    def model_eligible(self):
+        return False
+
+    @property
+    def execution_authorized(self):
+        return False
+
+    @property
+    def promotion_authorized(self):
+        return False
+
+    @property
+    def release_authorized(self):
+        return False
+
+
+def extract_historical_economic_content(original_content):
+    """Extract one explicitly versioned economic JSON claim.
+
+    This parser does not infer missing data, authenticate a
+    provider, or authorize economic model consumption.
+    """
+    import hashlib
+    import json
+
+    if (
+        type(original_content) is not bytes
+        or not original_content
+        or len(original_content) > 65536
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_CONTENT_INVALID"
+        )
+
+    def unique_object(pairs):
+        result = {}
+
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(
+                    "HISTORICAL_SEMANTIC_DUPLICATE_FIELD"
+                )
+
+            result[key] = value
+
+        return result
+
+    def reject_number(value):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_JSON_NUMBER_FORBIDDEN"
+        )
+
+    try:
+        document = json.loads(
+            original_content.decode("utf-8", errors="strict"),
+            object_pairs_hook=unique_object,
+            parse_float=reject_number,
+            parse_int=reject_number,
+            parse_constant=reject_number,
+        )
+    except (
+        UnicodeError,
+        json.JSONDecodeError,
+        RecursionError,
+    ) as error:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_DOCUMENT_INVALID"
+        ) from error
+
+    required = {
+        "protocol",
+        "source_id",
+        "source_reference",
+        "canonical_symbol",
+        "broker_symbol",
+        "evidence_scope",
+        "evidence_type",
+        "value",
+        "unit",
+        "currency",
+        "valid_from_utc",
+        "valid_until_utc",
+        "timeframe",
+        "from_currency",
+        "to_currency",
+    }
+
+    if type(document) is not dict:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_DOCUMENT_INVALID"
+        )
+
+    if set(document) != required:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_FIELDS_INVALID"
+        )
+
+    if document["protocol"] != (
+        "PHX_HISTORICAL_ECONOMIC_CONTENT_V1"
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_PROTOCOL_UNSUPPORTED"
+        )
+
+    if document["evidence_scope"] != "HISTORICAL":
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_SCOPE_INVALID"
+        )
+
+    for field in (
+        "source_id",
+        "canonical_symbol",
+        "broker_symbol",
+        "evidence_type",
+        "unit",
+    ):
+        value = document[field]
+
+        if (
+            type(value) is not str
+            or not re.fullmatch(
+                r"[A-Za-z0-9_.:@/#-]{1,256}",
+                value,
+            )
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_IDENTITY_INVALID:"
+                + field
+            )
+
+    if not re.fullmatch(
+        r"[A-Za-z0-9_.:@-]{1,256}",
+        document["source_id"],
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_SOURCE_INVALID"
+        )
+
+    if _SENSITIVE_RE.search(document["source_id"]):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_SOURCE_INVALID"
+        )
+
+    if not _SYMBOL_RE.fullmatch(
+        document["canonical_symbol"]
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_SYMBOL_INVALID"
+        )
+
+    if not _BROKER_SYMBOL_RE.fullmatch(
+        document["broker_symbol"]
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_BROKER_SYMBOL_INVALID"
+        )
+
+    reference = document["source_reference"]
+
+    if (
+        type(reference) is not str
+        or not reference
+        or len(reference) > 2048
+        or reference != reference.strip()
+        or not reference.isascii()
+        or any(ord(char) < 32 or ord(char) == 127
+               for char in reference)
+        or _SENSITIVE_RE.search(reference)
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_REFERENCE_INVALID"
+        )
+
+    evidence_type = document["evidence_type"]
+    unit = document["unit"]
+
+    if not is_supported_evidence_unit(
+        evidence_type, unit
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_UNIT_UNSUPPORTED"
+        )
+
+    currency = document["currency"]
+
+    for field in (
+        "currency",
+        "from_currency",
+        "to_currency",
+    ):
+        value = document[field]
+
+        if value is not None and (
+            type(value) is not str
+            or not _CURRENCY_RE.fullmatch(value)
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_CURRENCY_INVALID:"
+                + field
+            )
+
+    if evidence_unit_requires_currency(unit):
+        if currency is None:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_CURRENCY_REQUIRED"
+            )
+    elif currency is not None:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_CURRENCY_UNEXPECTED"
+        )
+
+    if evidence_type == "currency_conversion":
+        if (
+            document["from_currency"] is None
+            or document["to_currency"] is None
+            or document["from_currency"]
+            == document["to_currency"]
+            or currency != document["to_currency"]
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_CONVERSION_INVALID"
+            )
+    elif (
+        document["from_currency"] is not None
+        or document["to_currency"] is not None
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_CONVERSION_UNEXPECTED"
+        )
+
+    timeframe = document["timeframe"]
+
+    if timeframe is not None and (
+        type(timeframe) is not str
+        or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,32}", timeframe
+        )
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_TIMEFRAME_INVALID"
+        )
+
+    value = document["value"]
+
+    if (
+        type(value) is not str
+        or not value
+        or len(value) > 200
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_VALUE_INVALID"
+        )
+
+    if unit == "ISO4217":
+        if not _CURRENCY_RE.fullmatch(value):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_VALUE_INVALID"
+            )
+
+    elif unit == "enum":
+        if evidence_type == "chart_price_basis":
+            if value not in {"BID", "LAST", "MID"}:
+                raise ValueError(
+                    "HISTORICAL_SEMANTIC_VALUE_INVALID"
+                )
+
+        elif evidence_type == "quantity_unit":
+            if not _QUANTITY_UNIT_RE.fullmatch(value):
+                raise ValueError(
+                    "HISTORICAL_SEMANTIC_VALUE_INVALID"
+                )
+
+        else:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_ENUM_UNSUPPORTED"
+            )
+
+    else:
+        if not re.fullmatch(
+            r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?",
+            value,
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_DECIMAL_INVALID"
+            )
+
+        try:
+            number = Decimal(value)
+        except InvalidOperation as error:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_DECIMAL_INVALID"
+            ) from error
+
+        if not number.is_finite():
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_DECIMAL_INVALID"
+            )
+
+        if evidence_type in {
+            "contract_size",
+            "price_value_per_quantity",
+            "tick_size",
+            "currency_conversion",
+            "historical_price",
+        } and number <= 0:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_POSITIVE_REQUIRED"
+            )
+
+        if evidence_type in {
+            "contract_size",
+            "price_value_per_quantity",
+            "tick_size",
+            "tick_value",
+            "spread",
+            "commission",
+            "slippage",
+            "currency_conversion",
+            "historical_price",
+        } and number < 0:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_NEGATIVE_FORBIDDEN"
+            )
+
+    timestamps = {}
+
+    for field in (
+        "valid_from_utc",
+        "valid_until_utc",
+    ):
+        raw = document[field]
+
+        if (
+            type(raw) is not str
+            or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+                r"T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                r"(?:\.[0-9]{1,6})?"
+                r"(?:Z|\+00:00)",
+                raw,
+            )
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_TIMESTAMP_INVALID:"
+                + field
+            )
+
+        timestamps[field] = _as_utc(raw, field)
+
+    if (
+        timestamps["valid_from_utc"]
+        >= timestamps["valid_until_utc"]
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_PERIOD_INVALID"
+        )
+
+    return ExtractedHistoricalEconomicContent(
+        **{
+            **document,
+            **timestamps,
+        },
+        original_content_sha256=hashlib.sha256(
+            original_content
+        ).hexdigest(),
+    )
+
+
+# ============================================================
+# V10.5 B45C27C1 - Historical Economic Semantic Binding
+# ============================================================
+
+def assess_historical_semantic_binding(
+    record, *, original_content, assessed_at_utc
+):
+    """Reconcile original economic content with a historical record.
+
+    This is a preliminary semantic assessment only.
+
+    It does not authenticate the external source, establish
+    independent authority, authorize statistical inclusion,
+    modify the evidence store, or authorize trading.
+    """
+
+    import hashlib
+    import json
+    import hmac
+
+    from Database.economic_evidence_store import (
+        _safe_label,
+        _TIMEFRAMES,
+    )
+
+    if type(record) is not EconomicEvidenceRecord:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_INVALID"
+        )
+
+    if (
+        type(record.schema_version) is not int
+        or record.schema_version != STORE_SCHEMA_VERSION
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_SCHEMA_INVALID"
+        )
+
+    if (
+        type(record.evidence_id) is not str
+        or not re.fullmatch(
+            r"[A-Za-z0-9_.:@-]{1,256}",
+            record.evidence_id,
+        )
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_ID_INVALID"
+        )
+
+    if type(record.value) is not str:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_VALUE_INVALID"
+        )
+
+    if (
+        not record.value
+        or len(record.value) > 200
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_VALUE_INVALID"
+        )
+
+    try:
+        structural_errors = (
+            EconomicEvidenceVerifier._structural_errors(
+                record
+            )
+        )
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        ArithmeticError,
+    ) as error:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_INVALID"
+        ) from error
+
+    if structural_errors:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_INVALID"
+        )
+
+    if record.evidence_scope != "HISTORICAL":
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_SCOPE_INVALID"
+        )
+
+    if (
+        type(assessed_at_utc) is not datetime
+        or assessed_at_utc.tzinfo is not timezone.utc
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_ASSESSMENT_TIME_INVALID"
+        )
+
+    extracted = extract_historical_economic_content(
+        original_content
+    )
+
+    if (
+        type(record.original_content_sha256) is not str
+        or not _HASH_RE.fullmatch(
+            record.original_content_sha256
+        )
+        or not hmac.compare_digest(
+            record.original_content_sha256.lower(),
+            extracted.original_content_sha256,
+        )
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_CONTENT_HASH_MISMATCH"
+        )
+
+    try:
+        _safe_label(
+            extracted.source_id,
+            "source",
+        )
+
+        _safe_label(
+            extracted.source_reference,
+            "source_reference",
+        )
+
+    except ValueError as error:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_STORE_LABEL_INVALID"
+        ) from error
+
+    if extracted.timeframe is not None:
+
+        if extracted.timeframe not in _TIMEFRAMES:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_STORE_TIMEFRAME_INVALID"
+            )
+
+        if extracted.evidence_type not in {
+            "spread",
+            "chart_price_basis",
+        }:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_TIMEFRAME_SCOPE_INVALID"
+            )
+
+    comparisons = {
+        "source": (
+            record.source,
+            extracted.source_id,
+        ),
+        "source_reference": (
+            record.source_reference,
+            extracted.source_reference,
+        ),
+        "canonical_symbol": (
+            record.canonical_symbol,
+            extracted.canonical_symbol,
+        ),
+        "broker_symbol": (
+            record.broker_symbol,
+            extracted.broker_symbol,
+        ),
+        "evidence_scope": (
+            record.evidence_scope,
+            extracted.evidence_scope,
+        ),
+        "evidence_type": (
+            record.evidence_type,
+            extracted.evidence_type,
+        ),
+        "unit": (
+            record.unit,
+            extracted.unit,
+        ),
+        "currency": (
+            record.currency,
+            extracted.currency,
+        ),
+        "timeframe": (
+            record.timeframe,
+            extracted.timeframe,
+        ),
+        "from_currency": (
+            record.from_currency,
+            extracted.from_currency,
+        ),
+        "to_currency": (
+            record.to_currency,
+            extracted.to_currency,
+        ),
+    }
+
+    for field, values in comparisons.items():
+
+        actual, expected = values
+
+        if (
+            type(actual) is not type(expected)
+            or actual != expected
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_FIELD_MISMATCH:"
+                + field
+            )
+
+    if extracted.unit in {"ISO4217", "enum"}:
+
+        value_matches = (
+            record.value == extracted.value
+        )
+
+        comparison_method = "EXACT_CODE"
+
+    else:
+
+        if not re.fullmatch(
+            r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?",
+            record.value,
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_RECORD_DECIMAL_INVALID"
+            )
+
+        try:
+            actual_value = Decimal(record.value)
+            expected_value = Decimal(extracted.value)
+
+        except InvalidOperation as error:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_RECORD_DECIMAL_INVALID"
+            ) from error
+
+        if (
+            not actual_value.is_finite()
+            or not expected_value.is_finite()
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_RECORD_DECIMAL_INVALID"
+            )
+
+        value_matches = (
+            actual_value == expected_value
+        )
+
+        comparison_method = "EXACT_DECIMAL"
+
+    if not value_matches:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_VALUE_MISMATCH"
+        )
+
+    valid_from = _as_utc(
+        record.valid_from_utc,
+        "record.valid_from_utc",
+    )
+
+    valid_until = _as_utc(
+        record.valid_until_utc,
+        "record.valid_until_utc",
+    )
+
+    acquired_at = _as_utc(
+        record.acquired_at_utc,
+        "record.acquired_at_utc",
+    )
+
+    if (
+        valid_from != extracted.valid_from_utc
+        or valid_until != extracted.valid_until_utc
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_PERIOD_MISMATCH"
+        )
+
+    if acquired_at > assessed_at_utc:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_ACQUISITION_IN_FUTURE"
+        )
+
+    if record.verified_at_utc is not None:
+
+        verified_at = _as_utc(
+            record.verified_at_utc,
+            "record.verified_at_utc",
+        )
+
+        if not (
+            acquired_at <= verified_at <= assessed_at_utc
+        ):
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_VERIFICATION_TIME_INVALID"
+            )
+
+    result = {
+        "protocol": (
+            "PHX_HISTORICAL_ECONOMIC_SEMANTIC_BINDING_V1"
+        ),
+        "status": (
+            "PRELIMINARY_SEMANTIC_CONTENT_RECONCILED"
+        ),
+        "content_protocol": extracted.protocol,
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+        "original_content_sha256": (
+            extracted.original_content_sha256
+        ),
+        "source_id": extracted.source_id,
+        "source_reference": extracted.source_reference,
+        "canonical_symbol": extracted.canonical_symbol,
+        "broker_symbol": extracted.broker_symbol,
+        "evidence_scope": extracted.evidence_scope,
+        "evidence_type": extracted.evidence_type,
+        "extracted_value": extracted.value,
+        "record_value": record.value,
+        "value_comparison_method": comparison_method,
+        "unit": extracted.unit,
+        "currency": extracted.currency,
+        "timeframe": extracted.timeframe,
+        "from_currency": extracted.from_currency,
+        "to_currency": extracted.to_currency,
+        "valid_from_utc": valid_from.isoformat(
+            timespec="microseconds"
+        ),
+        "valid_until_utc": valid_until.isoformat(
+            timespec="microseconds"
+        ),
+        "acquired_at_utc": acquired_at.isoformat(
+            timespec="microseconds"
+        ),
+        "assessed_at_utc": assessed_at_utc.isoformat(
+            timespec="microseconds"
+        ),
+        "record_integrity_checked": True,
+        "original_content_hash_verified": True,
+        "semantic_fields_reconciled": True,
+        "economic_value_reconciled": True,
+        "validity_period_reconciled": True,
+        "store_constraints_reconciled": True,
+        "semantic_binding_verified": True,
+        "independent_source_verified": False,
+        "independent_acquisition_verified": False,
+        "independent_authority_verified": False,
+        "independent_custody_verified": False,
+        "trusted_signing_time_verified": False,
+        "source_authenticated": False,
+        "model_eligible": False,
+        "execution_authorized": False,
+        "promotion_authorized": False,
+        "release_authorized": False,
+    }
+
+    encoded = json.dumps(
+        result,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        allow_nan=False,
+    ).encode("ascii")
+
+    result["assessment_sha256"] = (
+        hashlib.sha256(encoded).hexdigest()
+    )
+
+    return result
+
+
+# ============================================================
+# V10.5 B45C27D1
+# Semantic Binding and Integrated Historical Evidence V3
+# ============================================================
+
+def assess_semantically_bound_historical_economic_evidence_v3(
+    record,
+    *,
+    original_content,
+    assessed_at_utc,
+    **verification_inputs,
+):
+    """Require semantic reconciliation before V3 verification.
+
+    Original content and economic values are reconciled locally.
+    Existing V3 signature, authority, revocation, timestamp,
+    acquisition and custody requirements are not replaced.
+
+    This assessment does not establish independent source
+    authenticity, model eligibility or trading authorization.
+    """
+
+    import hashlib
+    import hmac
+    import json
+
+    def canonical_digest(payload):
+
+        encoded = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+
+        return hashlib.sha256(encoded).hexdigest()
+
+    def verify_digest(assessment, reason):
+
+        if type(assessment) is not dict:
+            raise ValueError(reason)
+
+        digest = assessment.get("assessment_sha256")
+
+        if (
+            type(digest) is not str
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            raise ValueError(reason)
+
+        payload = dict(assessment)
+
+        payload.pop("assessment_sha256")
+
+        try:
+            expected = canonical_digest(payload)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(reason) from error
+
+        if not hmac.compare_digest(digest, expected):
+            raise ValueError(reason)
+
+        return digest
+
+    semantic = assess_historical_semantic_binding(
+        record,
+        original_content=original_content,
+        assessed_at_utc=assessed_at_utc,
+    )
+
+    semantic_digest = verify_digest(
+        semantic,
+        "HISTORICAL_SEMANTIC_ASSESSMENT_DIGEST_INVALID",
+    )
+
+    if (
+        semantic.get("protocol")
+        != "PHX_HISTORICAL_ECONOMIC_SEMANTIC_BINDING_V1"
+        or semantic.get("status")
+        != "PRELIMINARY_SEMANTIC_CONTENT_RECONCILED"
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_ASSESSMENT_INVALID"
+        )
+
+    semantic_positive_flags = (
+        "record_integrity_checked",
+        "original_content_hash_verified",
+        "semantic_fields_reconciled",
+        "economic_value_reconciled",
+        "validity_period_reconciled",
+        "store_constraints_reconciled",
+        "semantic_binding_verified",
+    )
+
+    for field in semantic_positive_flags:
+
+        if semantic.get(field) is not True:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_REQUIREMENT_FAILED:"
+                + field
+            )
+
+    semantic_negative_flags = (
+        "independent_source_verified",
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_custody_verified",
+        "trusted_signing_time_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    )
+
+    for field in semantic_negative_flags:
+
+        if semantic.get(field) is not False:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_UNSAFE_STATE:"
+                + field
+            )
+
+    if (
+        semantic.get("evidence_id") != record.evidence_id
+        or semantic.get("record_sha256") != record.record_sha256
+        or semantic.get("original_content_sha256")
+        != hashlib.sha256(original_content).hexdigest()
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_RECORD_BINDING_INVALID"
+        )
+
+    acquired_at = _as_utc(
+        record.acquired_at_utc,
+        "acquired_at_utc",
+    )
+
+    valid_until = _as_utc(
+        record.valid_until_utc,
+        "valid_until_utc",
+    )
+
+    if valid_until > acquired_at:
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_PERIOD_AFTER_ACQUISITION"
+        )
+
+    integrated = (
+        assess_integrated_historical_economic_evidence_v3(
+            record,
+            original_content=original_content,
+            assessed_at_utc=assessed_at_utc,
+            **verification_inputs,
+        )
+    )
+
+    integrated_digest = verify_digest(
+        integrated,
+        "HISTORICAL_SEMANTIC_V3_DIGEST_INVALID",
+    )
+
+    if (
+        integrated.get("protocol")
+        != "PHX_HISTORICAL_INTEGRATED_EVIDENCE_V3"
+        or integrated.get("status")
+        != "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_V3_ASSESSMENT_INVALID"
+        )
+
+    if (
+        integrated.get("evidence_id") != record.evidence_id
+        or integrated.get("record_sha256")
+        != record.record_sha256
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_V3_RECORD_MISMATCH"
+        )
+
+    integrated_negative_flags = (
+        "independent_acquisition_verified",
+        "independent_authority_verified",
+        "independent_scope_authority_verified",
+        "independent_key_pin_verified",
+        "independent_revocation_status_verified",
+        "revocation_rollback_protection_verified",
+        "trusted_signing_time_verified",
+        "independent_archive_retrieval_verified",
+        "independent_archive_immutability_verified",
+        "independent_custody_verified",
+        "independent_role_ownership_verified",
+        "source_authority_verified",
+        "source_authenticated",
+        "model_eligible",
+        "execution_authorized",
+        "promotion_authorized",
+        "release_authorized",
+    )
+
+    for field in integrated_negative_flags:
+
+        if integrated.get(field) is not False:
+            raise ValueError(
+                "HISTORICAL_SEMANTIC_V3_UNSAFE_STATE:"
+                + field
+            )
+
+    if (
+        "independent_checkpoint_current_verified"
+        in integrated
+        and integrated["independent_checkpoint_current_verified"]
+        is not False
+    ):
+        raise ValueError(
+            "HISTORICAL_SEMANTIC_V3_CHECKPOINT_UNSAFE"
+        )
+
+    result = {
+        "protocol": (
+            "PHX_HISTORICAL_SEMANTIC_INTEGRATED_EVIDENCE_V1"
+        ),
+        "status": (
+            "PRELIMINARY_SEMANTICALLY_RECONCILED_EVIDENCE"
+        ),
+        "evidence_id": record.evidence_id,
+        "record_sha256": record.record_sha256,
+        "original_content_sha256": (
+            semantic["original_content_sha256"]
+        ),
+        "assessed_at_utc": assessed_at_utc.isoformat(
+            timespec="microseconds"
+        ),
+        "semantic_assessment": semantic,
+        "semantic_assessment_sha256": semantic_digest,
+        "v3_assessment": integrated,
+        "v3_assessment_sha256": integrated_digest,
+        "semantic_binding_verified": True,
+        "historical_period_before_acquisition": True,
+        "integrated_v3_reconciled": True,
+    }
+
+    for field in (
+        semantic_negative_flags
+        + integrated_negative_flags
+    ):
+        result[field] = False
+
+    result[
+        "independent_checkpoint_current_verified"
+    ] = False
+
+    result["assessment_sha256"] = canonical_digest(
+        result
+    )
+
+    return result

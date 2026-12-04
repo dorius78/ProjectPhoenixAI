@@ -2278,3 +2278,52 @@ MT5 connection tests and DEMO safety gate tests not selected.
 No real external acquisition.
 No trading authorization.
 Scientific validation policy remains unchanged.
+
+
+## B45C27 CONSOLIDATION - 2026-12-04
+
+### B45C27 integrated semantic regression
+
+| Evidence group | Tests passed |
+|---|---:|
+| Previous integrated baseline | 1378 |
+| Semantic extraction | 152 |
+| Semantic record binding | 61 |
+| V3 integration contract | 62 |
+| Real cryptographic integration | 5 |
+| Integrated regression total | 1658 |
+
+The integrated total includes the 280 new focused tests.
+These counts must not be added again to the integrated total.
+
+Regression modules: 13.
+Collected: 1658.
+Passed: 1658.
+Exit code: 0.
+Elapsed seconds: 595.64.
+Workspace files unchanged: 588.
+
+Evidence directory:
+
+C:\PhoenixAI_SafeBackups\V105_B45C27E_20261204_221716_816650
+
+PYTEST_REPORT.txt SHA256:
+518b5dca2a6358119e58b9b8381d14630c6a674e4a1baf231571870dd58a964b
+
+MANIFEST_SHA256.json SHA256:
+d69514dec8c44b9d1f8e87745d904761d1826464b98cfb0956777fe8cfc234a7
+
+Manifest entries verified: 18.
+
+Real Ed25519 operations were exercised with synthetic keys
+and synthetic historical economic documents.
+
+Contract tests used controlled V3 responses.
+The five cryptographic integration cases used actual V3.
+
+No full project regression.
+No real external source authentication.
+No MT5 connection tests.
+No demo safety gate tests.
+No policy activation.
+No release authorization.
