@@ -1660,6 +1660,10 @@ def assess_integrated_historical_economic_evidence_v3(
     revocation_checkpoint_request=None,
     revocation_checkpoint_evidence=None,
     revocation_checkpoint_signature=None,
+    require_local_content_archive=False,
+    local_content_archive=None,
+    require_content_acquisition=False,
+    content_acquisition=None,
 ):
     """Integrate declared historical evidence without granting trust.
 
@@ -1741,6 +1745,276 @@ def assess_integrated_historical_economic_evidence_v3(
     acquired_at = _as_utc(
         record.acquired_at_utc, "acquired_at_utc"
     )
+
+    # B45C22N1 - Local original content reconciliation.
+    from Database.historical_content_archive import (
+        HistoricalContentArchive,
+    )
+
+    if type(require_local_content_archive) is not bool:
+        raise ValueError(
+            "HISTORICAL_V3_LOCAL_ARCHIVE_POLICY_INVALID"
+        )
+
+    local_archive_requested = (
+        require_local_content_archive
+        or local_content_archive is not None
+    )
+
+    local_archive_assessment = None
+
+    if local_archive_requested:
+
+        if local_content_archive is None:
+            raise ValueError(
+                "HISTORICAL_V3_LOCAL_ARCHIVE_REQUIRED"
+            )
+
+        if type(local_content_archive) is not (
+            HistoricalContentArchive
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_LOCAL_ARCHIVE_INVALID"
+            )
+
+        if type(original_content) is not bytes:
+            raise ValueError(
+                "HISTORICAL_V3_LOCAL_CONTENT_INVALID"
+            )
+
+        content_digest = hashlib.sha256(
+            original_content
+        ).hexdigest()
+
+        require_equal(
+            content_digest,
+            record.original_content_sha256,
+            "HISTORICAL_V3_LOCAL_CONTENT_DIGEST_MISMATCH",
+        )
+
+        archived_content = (
+            local_content_archive.retrieve(
+                record.original_content_sha256
+            )
+        )
+
+        if type(archived_content) is not bytes:
+            raise ValueError(
+                "HISTORICAL_V3_LOCAL_ARCHIVED_CONTENT_INVALID"
+            )
+
+        if not hmac.compare_digest(
+            archived_content,
+            original_content,
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_LOCAL_ARCHIVED_CONTENT_MISMATCH"
+            )
+
+        local_archive_assessment = {
+            "protocol":
+                "PHX_HISTORICAL_LOCAL_CONTENT_RECONCILIATION_V1",
+            "status":
+                "PRELIMINARY_LOCAL_CONTENT_RECONCILED",
+            "evidence_id": record.evidence_id,
+            "record_sha256": record.record_sha256,
+            "original_content_sha256": content_digest,
+            "content_size": len(archived_content),
+            "assessed_at_utc": assessed_at.isoformat(),
+            "local_content_retrieved": True,
+            "local_content_digest_matched": True,
+            "local_original_bytes_matched": True,
+            "independent_archive_retrieval_verified": False,
+            "independent_archive_immutability_verified": False,
+            "independent_custody_verified": False,
+            "source_authenticated": False,
+            "model_eligible": False,
+            "execution_authorized": False,
+            "promotion_authorized": False,
+            "release_authorized": False,
+        }
+
+        local_archive_assessment[
+            "assessment_sha256"
+        ] = digest(local_archive_assessment)
+
+    # B45C22N4 - Declared content acquisition reconciliation.
+    from Core.historical_evidence_acquisition import (
+        AcquiredHistoricalContent,
+        acquire_historical_content,
+    )
+
+    if type(require_content_acquisition) is not bool:
+        raise ValueError(
+            "HISTORICAL_V3_CONTENT_ACQUISITION_POLICY_INVALID"
+        )
+
+    content_acquisition_requested = (
+        require_content_acquisition
+        or content_acquisition is not None
+    )
+
+    content_acquisition_assessment = None
+
+    if content_acquisition_requested:
+
+        if content_acquisition is None:
+            raise ValueError(
+                "HISTORICAL_V3_CONTENT_ACQUISITION_REQUIRED"
+            )
+
+        if type(content_acquisition) is not (
+            AcquiredHistoricalContent
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_CONTENT_ACQUISITION_INVALID"
+            )
+
+        if local_archive_assessment is None:
+            raise ValueError(
+                "HISTORICAL_V3_ACQUISITION_ARCHIVE_REQUIRED"
+            )
+
+        checked_acquisition = acquire_historical_content(
+            acquisition_id=(
+                content_acquisition.acquisition_id
+            ),
+            declared_source_id=(
+                content_acquisition.declared_source_id
+            ),
+            source_reference=(
+                content_acquisition.source_reference
+            ),
+            original_content=(
+                content_acquisition.original_content
+            ),
+            acquired_at_utc=(
+                content_acquisition.acquired_at_utc
+            ),
+            assessed_at_utc=(
+                content_acquisition.assessed_at_utc
+            ),
+            expected_content_sha256=(
+                content_acquisition.expected_content_sha256
+            ),
+        )
+
+        if (
+            checked_acquisition != content_acquisition
+            or checked_acquisition.expected_digest_matched
+            is not content_acquisition.expected_digest_matched
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_ACQUISITION_RESULT_MISMATCH"
+            )
+
+        require_equal(
+            checked_acquisition.declared_source_id,
+            record.source,
+            "HISTORICAL_V3_ACQUISITION_SOURCE_MISMATCH",
+        )
+
+        require_equal(
+            checked_acquisition.source_reference,
+            record.source_reference,
+            "HISTORICAL_V3_ACQUISITION_REFERENCE_MISMATCH",
+        )
+
+        require_equal(
+            checked_acquisition.original_content_sha256,
+            record.original_content_sha256,
+            "HISTORICAL_V3_ACQUISITION_DIGEST_MISMATCH",
+        )
+
+        require_equal(
+            checked_acquisition.acquired_at_utc,
+            acquired_at,
+            "HISTORICAL_V3_ACQUISITION_TIME_MISMATCH",
+        )
+
+        if not hmac.compare_digest(
+            checked_acquisition.original_content,
+            original_content,
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_ACQUISITION_BYTES_MISMATCH"
+            )
+
+        if not (
+            signed_at
+            <= checked_acquisition.acquired_at_utc
+            <= checked_acquisition.assessed_at_utc
+            <= assessed_at
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_ACQUISITION_CHRONOLOGY_INVALID"
+            )
+
+        valid_from = _as_utc(
+            record.valid_from_utc,
+            "valid_from_utc",
+        )
+
+        valid_until = _as_utc(
+            record.valid_until_utc,
+            "valid_until_utc",
+        )
+
+        if not (
+            valid_from <= valid_until <= acquired_at
+        ):
+            raise ValueError(
+                "HISTORICAL_V3_ACQUISITION_PERIOD_INVALID"
+            )
+
+        content_acquisition_assessment = {
+            "protocol":
+                "PHX_HISTORICAL_CONTENT_ACQUISITION_BINDING_V1",
+            "status":
+                "PRELIMINARY_DECLARED_CONTENT_ACQUISITION_BOUND",
+            "evidence_id": record.evidence_id,
+            "record_sha256": record.record_sha256,
+            "acquisition_id":
+                checked_acquisition.acquisition_id,
+            "declared_source_id":
+                checked_acquisition.declared_source_id,
+            "source_reference":
+                checked_acquisition.source_reference,
+            "original_content_sha256":
+                checked_acquisition.original_content_sha256,
+            "expected_content_sha256":
+                checked_acquisition.expected_content_sha256,
+            "expected_digest_matched":
+                checked_acquisition.expected_digest_matched,
+            "content_size":
+                checked_acquisition.content_size,
+            "acquired_at_utc":
+                checked_acquisition.acquired_at_utc.isoformat(),
+            "acquisition_assessed_at_utc":
+                checked_acquisition.assessed_at_utc.isoformat(),
+            "assessed_at_utc":
+                assessed_at.isoformat(),
+            "local_archive_assessment_sha256":
+                local_archive_assessment["assessment_sha256"],
+            "declared_acquisition_revalidated": True,
+            "declared_source_matched": True,
+            "declared_reference_matched": True,
+            "original_content_matched": True,
+            "declared_acquisition_time_matched": True,
+            "declared_chronology_valid": True,
+            "independent_acquisition_verified": False,
+            "trusted_acquisition_time_verified": False,
+            "independent_custody_verified": False,
+            "source_authenticated": False,
+            "model_eligible": False,
+            "execution_authorized": False,
+            "promotion_authorized": False,
+            "release_authorized": False,
+        }
+
+        content_acquisition_assessment[
+            "assessment_sha256"
+        ] = digest(content_acquisition_assessment)
 
     v2 = assess_integrated_historical_economic_evidence_v2(
         record,
@@ -2361,6 +2635,47 @@ def assess_integrated_historical_economic_evidence_v3(
             "revocation_checkpoint_assessment_sha256":
                 checkpoint_digest,
             "independent_checkpoint_current_verified": False,
+        })
+
+    if local_archive_requested:
+
+        local_archive_digest = verify_assessment(
+            local_archive_assessment,
+            "PRELIMINARY_LOCAL_CONTENT_RECONCILED",
+        )
+
+        result.update({
+            "local_original_content_reconciled": True,
+            "local_content_archive_assessment":
+                local_archive_assessment,
+            "local_content_archive_assessment_sha256":
+                local_archive_digest,
+        })
+
+    if content_acquisition_requested:
+
+        content_acquisition_digest = verify_assessment(
+            content_acquisition_assessment,
+            "PRELIMINARY_DECLARED_CONTENT_ACQUISITION_BOUND",
+        )
+
+        require_equal(
+            content_acquisition_assessment[
+                "local_archive_assessment_sha256"
+            ],
+            result[
+                "local_content_archive_assessment_sha256"
+            ],
+            "HISTORICAL_V3_ACQUISITION_ARCHIVE_DIGEST_MISMATCH",
+        )
+
+        result.update({
+            "declared_content_acquisition_reconciled": True,
+            "content_acquisition_assessment":
+                content_acquisition_assessment,
+            "content_acquisition_assessment_sha256":
+                content_acquisition_digest,
+            "trusted_acquisition_time_verified": False,
         })
 
     result["assessment_sha256"] = digest(result)

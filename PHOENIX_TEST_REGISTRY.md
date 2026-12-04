@@ -2038,3 +2038,87 @@ Full project regression: NOT PERFORMED.
 Independent external validation: NOT PERFORMED.
 Policy activation: NOT PERFORMED.
 Release authorized: FALSE.
+
+
+---
+
+## V10.5 - B45C22 completion - 2026-12-04
+
+<!-- B45C23B_DOCUMENTATION_20261204 -->
+- Version: V10.5.
+- Roadmap phase: 3 - Historical Market Research.
+- Validated checkpoint: B45C22R.
+- Consolidated backup checkpoint: B45C23A.
+- Coordinated regression: 786 passed, zero failed.
+- Test modules: 10.
+- Development files verified: 6.
+- Workspace files unchanged during validation: 586.
+- Pytest duration: 305.52 seconds.
+- Full project regression: NOT PERFORMED.
+- Source authenticated: FALSE.
+- Model eligible: FALSE.
+- Execution authorized: FALSE.
+- Promotion authorized: FALSE.
+- Policy activation: NOT PERFORMED.
+- Release authorized: FALSE.
+
+### Coordinated regression modules
+
+- Tests/test_historical_evidence_acquisition.py
+- Tests/test_historical_content_archive.py
+- Tests/test_economic_evidence_verifier.py
+- Tests/test_historical_authority.py
+- Tests/test_historical_authority_acquisition.py
+- Tests/test_historical_authority_revocation.py
+- Tests/test_historical_authority_timestamp.py
+- Tests/test_historical_authority_custody.py
+- Tests/test_historical_revocation_store.py
+- Tests/test_historical_revocation_checkpoint.py
+
+### Additional targeted evidence
+
+- B45C22P4: 11 passed.
+- B45C22Q43: 89 passed, 6 failed.
+- Q43 failures were caused by replacement of the standard
+  HTTPSConnection class in test instrumentation.
+- B45C22Q48: test instrumentation corrected.
+- B45C22Q49: 6 passed, zero failed.
+- B45C22R: 786 passed, zero failed.
+
+Targeted results overlap with the coordinated regression
+and must not be added to its total.
+
+### Validation evidence
+
+- Regression report SHA256:
+  DB5778076D0D7E8A68C67660A3D8ACE1F5F930AD74FF514126323C8B65A380AC
+- Validation receipt SHA256:
+  738D2A9287EA887256B61477C98B515BF7390C08102ACE1A8D45BE477787F37B
+- Workspace manifest SHA256:
+  4EA6B3A4835D0F2DBF53A92690FF3C65CC49F182C520249CFD3645AEBF9216A5
+- Consolidated backup manifest SHA256:
+  9E5703A246873CFFBF03CBAE4DDBF6529252BCBCB5EB72614963D42BD768F441
+
+### Remaining gates and limitations
+
+- Independent authentication of external historical sources.
+- Verification of real provider identity and key ownership.
+- Independent external revocation status acquisition.
+- Independent custodian checkpoint acquisition and trust.
+- Independent archive retrieval, immutability and custody.
+- Trusted external timestamp verification.
+- Direct coverage of the final V3 timestamp-after-acquisition
+  condition remains pending.
+- Local archive integrity is not independent custody.
+- Declared acquisition binding is not source authentication.
+- Local TLS tests do not establish real provider reliability.
+- Complete resistance to hostile filesystem races, archive
+  rollback and power-loss scenarios is not established.
+- Hard disk quota and certified end-to-end timeout guarantees
+  are not established by the isolated supervisor.
+- Economic interpretation of acquired source content requires
+  independently validated extraction and semantic binding.
+- Statistical sample integration, temporal coverage,
+  intratrade risk and scientific validation remain open.
+- No scientific policy activation or trading authorization.
+- A new full project regression remains pending.

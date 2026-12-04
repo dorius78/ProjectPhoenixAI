@@ -2200,6 +2200,35 @@ def test_b45c12b3_authority_integrated_v2(tmp_path, case):
 
 
 
+_N5_ACQUISITION_CASES = {
+    "valid": None,
+    "optional_without_pin": None,
+    "earliest_assessment": None,
+    "period_boundary": None,
+    "preliminary": None,
+    "required_missing": "HISTORICAL_V3_CONTENT_ACQUISITION_REQUIRED",
+    "without_archive": "HISTORICAL_V3_ACQUISITION_ARCHIVE_REQUIRED",
+    "policy_integer": "HISTORICAL_V3_CONTENT_ACQUISITION_POLICY_INVALID",
+    "wrong_type": "HISTORICAL_V3_CONTENT_ACQUISITION_INVALID",
+    "invalid_id": "ACQUISITION_ID_INVALID",
+    "invalid_content_type": "ACQUISITION_CONTENT_TYPE_INVALID",
+    "invalid_time_type": "ACQUISITION_ACQUIRED_TIME_INVALID",
+    "forged_digest": "HISTORICAL_V3_ACQUISITION_RESULT_MISMATCH",
+    "integer_digest_flag": "HISTORICAL_V3_ACQUISITION_RESULT_MISMATCH",
+    "wrong_pin": "ACQUISITION_CONTENT_DIGEST_MISMATCH",
+    "other_source": "HISTORICAL_V3_ACQUISITION_SOURCE_MISMATCH",
+    "other_reference": "HISTORICAL_V3_ACQUISITION_REFERENCE_MISMATCH",
+    "other_document": "HISTORICAL_V3_ACQUISITION_DIGEST_MISMATCH",
+    "equal_digest_other_bytes": "HISTORICAL_V3_ACQUISITION_BYTES_MISMATCH",
+    "other_acquisition_time": "HISTORICAL_V3_ACQUISITION_TIME_MISMATCH",
+    "before_acquisition": "ACQUISITION_TIME_IN_FUTURE",
+    "after_assessment": "HISTORICAL_V3_ACQUISITION_CHRONOLOGY_INVALID",
+    "signed_after_acquisition": "HISTORICAL_V3_ACQUISITION_CHRONOLOGY_INVALID",
+    "future_period": "HISTORICAL_V3_ACQUISITION_PERIOD_INVALID",
+    "reversed_period": "HISTORICAL_V3_ACQUISITION_PERIOD_INVALID",
+}
+
+
 @pytest.mark.parametrize("case", [
     "valid",
     "deterministic_digest",
@@ -2242,6 +2271,15 @@ def test_b45c12b3_authority_integrated_v2(tmp_path, case):
     "checkpoint_replay",
     "checkpoint_missing_store",
     "checkpoint_negative_revocation",
+    "n2_archive_required_valid",
+    "n2_archive_optional_valid",
+    "n2_archive_preliminary",
+    "n2_archive_absent",
+    "n2_archive_document_missing",
+    "n2_archive_document_tampered",
+    "n2_archive_input_mismatch",
+    "n2_archive_retrieval_mismatch",
+    *("n5_" + name for name in _N5_ACQUISITION_CASES),
 ])
 def test_b45c18c_integrated_historical_evidence_v3(
     tmp_path, case
@@ -2450,7 +2488,7 @@ def test_b45c18c_integrated_historical_evidence_v3(
             source_reference="synthetic-integrated-document",
             acquired_at_utc=ACQUIRED,
             valid_from_utc=START,
-            valid_until_utc=END,
+            valid_until_utc=ACQUIRED if case == "n5_period_boundary" else END,
             original_content_sha256=digest(document),
             verification_status="HISTORICAL_VERIFIED",
             verified_at_utc=REVIEWED,
@@ -2893,7 +2931,7 @@ def test_b45c18c_integrated_historical_evidence_v3(
 
             checkpoint_options = {}
 
-            def assess():
+            def assess(**options):
                 return (
                     assess_integrated_historical_economic_evidence_v3(
                         record,
@@ -2944,7 +2982,7 @@ def test_b45c18c_integrated_historical_evidence_v3(
                             assessed_at + timedelta(days=180)
                         ),
                         **checkpoint_options,
-                        **scope,
+                        **(scope | options),
                     )
                 )
 
@@ -2997,7 +3035,20 @@ def test_b45c18c_integrated_historical_evidence_v3(
                     "HISTORICAL_SIGNATURE_VERIFICATION_FAILED",
             }
 
-            if checkpoint_case:
+            if case.startswith("n5_"):
+                name = case.removeprefix("n5_")
+                if name == "future_period":
+                    record = replace(record, valid_until_utc=ACQUIRED + timedelta(microseconds=1))
+                elif name == "reversed_period":
+                    record = replace(record, valid_from_utc=END + timedelta(microseconds=1))
+                _check_v3_content_acquisition(
+                    name, tmp_path, assess, record, document, assessed_at, assessment_digest
+                )
+            elif case.startswith("n2_archive_"):
+                _check_v3_local_archive(
+                    case, tmp_path, assess, record, document, assessment_digest
+                )
+            elif checkpoint_case:
 
                 checkpoint_options[
                     "require_revocation_checkpoint"
@@ -3473,3 +3524,212 @@ def test_b45c18c_integrated_historical_evidence_v3(
 
         finally:
             journal.connection.close()
+
+
+def _check_v3_local_archive(case, tmp_path, assess, record, document, assessment_digest):
+    from unittest.mock import patch
+    from Database.historical_content_archive import HistoricalContentArchive
+
+    if case == "n2_archive_absent":
+        with pytest.raises(ValueError, match="^HISTORICAL_V3_LOCAL_ARCHIVE_REQUIRED$"):
+            assess(require_local_content_archive=True)
+        return
+
+    gates = (
+        "independent_archive_retrieval_verified", "independent_archive_immutability_verified",
+        "independent_custody_verified", "source_authenticated", "model_eligible",
+        "execution_authorized", "promotion_authorized", "release_authorized",
+    )
+    archive_fields = {
+        "local_content_archive_assessment", "local_content_archive_assessment_sha256",
+        "local_original_content_reconciled",
+    }
+    if case == "n2_archive_preliminary":
+        baseline = assess()
+        assert baseline == assess(require_local_content_archive=False, local_content_archive=None)
+        assert baseline["status"] == "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+        assert archive_fields.isdisjoint(baseline)
+        assert all(baseline[field] is False for field in gates)
+        assessment_digest(baseline)
+        return
+
+    directory = tmp_path / "synthetic-content"
+    archive = HistoricalContentArchive.initialize(directory)
+    options = {"local_content_archive": archive}
+    if case != "n2_archive_optional_valid":
+        options["require_local_content_archive"] = True
+    if case == "n2_archive_document_missing":
+        with pytest.raises(ValueError, match="^CONTENT_ARCHIVE_OBJECT_MISSING$"):
+            assess(**options)
+        return
+
+    receipt = archive.store(document, expected_content_sha256=record.original_content_sha256)
+    different = document + b" altered"
+    if case == "n2_archive_document_tampered":
+        (directory / (receipt.content_sha256 + ".bin")).write_bytes(different)
+        with pytest.raises(ValueError, match="^CONTENT_ARCHIVE_INTEGRITY_FAILURE$"):
+            assess(**options)
+        return
+    if case == "n2_archive_input_mismatch":
+        with pytest.raises(ValueError, match="^HISTORICAL_V3_LOCAL_CONTENT_DIGEST_MISMATCH$"):
+            assess(original_content=different, **options)
+        return
+    if case == "n2_archive_retrieval_mismatch":
+        # Exercise the verifier's own byte comparison after an inconsistent retrieval.
+        with patch.object(archive, "retrieve", return_value=different) as retrieve:
+            with pytest.raises(ValueError, match="^HISTORICAL_V3_LOCAL_ARCHIVED_CONTENT_MISMATCH$"):
+                assess(**options)
+            retrieve.assert_called_once_with(receipt.content_sha256)
+        return
+
+    assert case in {"n2_archive_required_valid", "n2_archive_optional_valid"}
+    result = assess(**options)
+    component = result["local_content_archive_assessment"]
+    assert component["status"] == "PRELIMINARY_LOCAL_CONTENT_RECONCILED"
+    assert component["evidence_id"] == record.evidence_id
+    assert component["record_sha256"] == record.record_sha256
+    assert component["original_content_sha256"] == receipt.content_sha256
+    assert component["content_size"] == len(document)
+    for field in ("local_content_retrieved", "local_content_digest_matched", "local_original_bytes_matched"):
+        assert component[field] is True
+    assert result["local_original_content_reconciled"] is True
+    assert all(report[field] is False for report in (component, result) for field in gates)
+    assessment_digest(component)
+    assert result["local_content_archive_assessment_sha256"] == component["assessment_sha256"]
+    assessment_digest(result)
+    baseline = assess()
+    assert baseline["assessment_sha256"] != result["assessment_sha256"]
+    excluded = archive_fields | {"assessment_sha256"}
+    assert {k: v for k, v in result.items() if k not in excluded} == {
+        k: v for k, v in baseline.items() if k != "assessment_sha256"
+    }
+
+
+def _check_v3_content_acquisition(name, tmp_path, assess, record, document, assessed_at, assessment_digest):
+    import hashlib
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from Core import historical_evidence_acquisition as intake
+    from Database.historical_content_archive import HistoricalContentArchive
+
+    archive = HistoricalContentArchive.initialize(tmp_path / "synthetic-intake")
+    archive.store(document, expected_content_sha256=record.original_content_sha256)
+    options = {"local_content_archive": archive}
+    binding_fields = {
+        "declared_content_acquisition_reconciled", "content_acquisition_assessment",
+        "content_acquisition_assessment_sha256", "trusted_acquisition_time_verified",
+    }
+    if name == "preliminary":
+        for previous in ({}, options):
+            baseline = assess(**previous)
+            assert baseline == assess(**previous, require_content_acquisition=False, content_acquisition=None)
+            assert baseline["status"] == "PRELIMINARY_RECONCILED_HISTORICAL_EVIDENCE"
+            assert binding_fields.isdisjoint(baseline)
+            assessment_digest(baseline)
+        return
+
+    delta = timedelta(microseconds=1)
+    different = document + b" altered"
+    pin = record.original_content_sha256
+    if name == "optional_without_pin":
+        pin = None
+    else:
+        options["require_content_acquisition"] = True
+    acquired = intake.acquire_historical_content(
+        acquisition_id="synthetic-intake-n5", declared_source_id=record.source,
+        source_reference=record.source_reference, original_content=document,
+        acquired_at_utc=ACQUIRED, assessed_at_utc=assessed_at, expected_content_sha256=pin,
+    )
+    edits = {
+        "invalid_id": {"acquisition_id": ""},
+        "invalid_content_type": {"original_content": bytearray(document)},
+        "invalid_time_type": {"acquired_at_utc": ACQUIRED.replace(tzinfo=None)},
+        "forged_digest": {"original_content_sha256": "0" * 64},
+        "integer_digest_flag": {"expected_digest_matched": 1},
+        "wrong_pin": {"expected_content_sha256": "0" * 64},
+        "other_source": {"declared_source_id": "OTHER_SOURCE"},
+        "other_reference": {"source_reference": "different-reference"},
+        "other_acquisition_time": {"acquired_at_utc": ACQUIRED - delta},
+        "before_acquisition": {"assessed_at_utc": ACQUIRED - delta},
+        "after_assessment": {"assessed_at_utc": assessed_at + delta},
+        "earliest_assessment": {"assessed_at_utc": ACQUIRED},
+    }
+    acquired = replace(acquired, **edits.get(name, {}))
+    if name == "other_document":
+        other_hash = hashlib.sha256(different).hexdigest()
+        acquired = replace(acquired, original_content=different, original_content_sha256=other_hash,
+                           expected_content_sha256=other_hash)
+    options["content_acquisition"] = acquired
+    if name == "required_missing":
+        del options["content_acquisition"]
+    elif name == "without_archive":
+        del options["local_content_archive"]
+    elif name == "wrong_type":
+        options["content_acquisition"] = {}
+    elif name == "policy_integer":
+        options["require_content_acquisition"] = 1
+    elif name == "signed_after_acquisition":
+        options["signed_at_utc"] = ACQUIRED + delta
+
+    reason = _N5_ACQUISITION_CASES[name]
+    if name == "equal_digest_other_bytes":
+        # Fault injection confined to intake: reach the byte comparison after
+        # digest equality without weakening archive retrieval or V3 comparisons.
+        def colliding_sha256(data):
+            assert data == different
+            return hashlib.sha256(document)
+
+        options["content_acquisition"] = replace(acquired, original_content=different)
+        with patch.object(intake, "hashlib", SimpleNamespace(sha256=colliding_sha256)):
+            with pytest.raises(ValueError, match=f"^{reason}$"):
+                assess(**options)
+        return
+    if reason is not None:
+        with pytest.raises(ValueError, match=f"^{reason}$"):
+            assess(**options)
+        return
+
+    result = assess(**options)
+    component = result["content_acquisition_assessment"]
+    assert component["status"] == "PRELIMINARY_DECLARED_CONTENT_ACQUISITION_BOUND"
+    assert component["evidence_id"] == record.evidence_id
+    assert component["record_sha256"] == record.record_sha256
+    assert component["acquisition_id"] == acquired.acquisition_id
+    assert component["declared_source_id"] == record.source
+    assert component["source_reference"] == record.source_reference
+    assert component["original_content_sha256"] == hashlib.sha256(document).hexdigest()
+    assert component["content_size"] == len(document)
+    assert component["expected_content_sha256"] == pin
+    assert component["expected_digest_matched"] is (pin is not None)
+    assert component["acquired_at_utc"] == ACQUIRED.isoformat()
+    assert component["acquisition_assessed_at_utc"] == acquired.assessed_at_utc.isoformat()
+    assert component["assessed_at_utc"] == assessed_at.isoformat()
+    for field in ("declared_acquisition_revalidated", "declared_source_matched", "declared_reference_matched",
+                  "original_content_matched", "declared_acquisition_time_matched", "declared_chronology_valid"):
+        assert component[field] is True
+    assert result["declared_content_acquisition_reconciled"] is True
+    archive_report = result["local_content_archive_assessment"]
+    assessment_digest(archive_report)
+    assert component["local_archive_assessment_sha256"] == archive_report["assessment_sha256"]
+    assessment_digest(component)
+    assert result["content_acquisition_assessment_sha256"] == component["assessment_sha256"]
+    assessment_digest(result)
+
+    for report in (result, component, archive_report):
+        for field in ("model_eligible", "execution_authorized", "promotion_authorized",
+                      "release_authorized", "source_authenticated", "independent_custody_verified"):
+            assert report[field] is False
+        for field, value in report.items():
+            if field.startswith(("independent_", "trusted_")) or field in (
+                "source_authority_verified", "revocation_rollback_protection_verified"
+            ):
+                assert value is False, field
+    for report in (result, component):
+        assert report["trusted_acquisition_time_verified"] is False
+        assert report["independent_acquisition_verified"] is False
+    baseline = assess(local_content_archive=archive)
+    excluded = binding_fields | {"assessment_sha256"}
+    assert {k: v for k, v in result.items() if k not in excluded} == {
+        k: v for k, v in baseline.items() if k != "assessment_sha256"
+    }
+    assert result["assessment_sha256"] != baseline["assessment_sha256"]

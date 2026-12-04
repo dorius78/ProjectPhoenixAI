@@ -2394,3 +2394,93 @@ establish independent external authenticity.
 No new roadmap phases or duplicate subsystems introduced.
 Multi-broker and multi-prop firm priorities remain unchanged.
 Release authorized: FALSE.
+
+
+---
+
+## V10.5 - B45C22 completion - 2026-12-04
+
+<!-- B45C23B_DOCUMENTATION_20261204 -->
+- Version: V10.5.
+- Roadmap phase: 3 - Historical Market Research.
+- Validated checkpoint: B45C22R.
+- Consolidated backup checkpoint: B45C23A.
+- Coordinated regression: 786 passed, zero failed.
+- Test modules: 10.
+- Development files verified: 6.
+- Workspace files unchanged during validation: 586.
+- Pytest duration: 305.52 seconds.
+- Full project regression: NOT PERFORMED.
+- Source authenticated: FALSE.
+- Model eligible: FALSE.
+- Execution authorized: FALSE.
+- Promotion authorized: FALSE.
+- Policy activation: NOT PERFORMED.
+- Release authorized: FALSE.
+
+### Implemented capabilities
+
+- Historical content acquisition with strict input validation,
+  UTC chronology and SHA256 content binding.
+- Local content-addressed archive with verified retrieval,
+  bounded reads and no-overwrite publication.
+- Integration with the existing Economic Evidence Store,
+  preserving UNVERIFIED evidence status.
+- External acquisition request and response contracts.
+- Protected HTTPS transport with explicit endpoint approval,
+  public-address validation, pinned connection address,
+  TLS hostname verification and bounded response processing.
+- Isolated HTTPS worker and supervisor with bounded request
+  processing, timeout handling and independent cleanup.
+- Local archive reconciliation and declared acquisition
+  binding in Economic Evidence Verifier V3.
+- Legacy verifier behavior preserved when optional
+  acquisition and archive requirements are not enabled.
+- Six local TLS scenarios using the real HTTP parser
+  validated after correcting Python 3.14 test instrumentation.
+- No production transport modification was required by Q48.
+
+### Remaining gates and limitations
+
+- Independent authentication of external historical sources.
+- Verification of real provider identity and key ownership.
+- Independent external revocation status acquisition.
+- Independent custodian checkpoint acquisition and trust.
+- Independent archive retrieval, immutability and custody.
+- Trusted external timestamp verification.
+- Direct coverage of the final V3 timestamp-after-acquisition
+  condition remains pending.
+- Local archive integrity is not independent custody.
+- Declared acquisition binding is not source authentication.
+- Local TLS tests do not establish real provider reliability.
+- Complete resistance to hostile filesystem races, archive
+  rollback and power-loss scenarios is not established.
+- Hard disk quota and certified end-to-end timeout guarantees
+  are not established by the isolated supervisor.
+- Economic interpretation of acquired source content requires
+  independently validated extraction and semantic binding.
+- Statistical sample integration, temporal coverage,
+  intratrade risk and scientific validation remain open.
+- No scientific policy activation or trading authorization.
+- A new full project regression remains pending.
+
+### Roadmap alignment
+
+The single approved general roadmap remains authoritative.
+
+All eleven existing phases are preserved.
+This entry updates Phase 3 progress only.
+
+The historical acquisition infrastructure is implemented
+and validated offline within the tested scope.
+Phase 3 is not declared complete.
+
+The multi-broker and multi-prop-firm strategy remains
+part of the approved general roadmap, without creating
+parallel projects or duplicate decision engines.
+
+The next development block must continue existing Phase 3
+requirements, including independent evidence acquisition
+and scientific validation prerequisites.
+
+No DEMO or LIVE execution activation is authorized.
